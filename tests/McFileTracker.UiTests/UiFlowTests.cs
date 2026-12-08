@@ -293,6 +293,21 @@ public class UiFlowTests
             Assert.True(Find<Border>(view, "IgnoreFileErr").IsVisible);
             Tab(view, "TabSettings");
             Shot(win, "10d-settings-ignored-files");
+            // the table: each of your rules has its own ✕ on its row; built-in ones are locked
+            var table = Find<Border>(view, "IgnoreTable");
+            var removeBtns = table.GetVisualDescendants().OfType<Button>().ToList();
+            Find<ScrollViewer>(view, "PanelSettings").ScrollToEnd();
+            Pump();
+            Shot(win, "10e-ignore-table");
+            Assert.Equal(new[] { "ignore-remove:node_modules", @"ignore-remove:\new.txt", @"ignore-remove:Docs\report.txt" }, removeBtns.Select(b => b.Tag as string));
+            Assert.Contains(table.GetVisualDescendants().OfType<TextBlock>(), tb => tb.Text == "Thumbs.db");
+            Assert.Contains(table.GetVisualDescendants().OfType<TextBlock>(), tb => tb.Text == "only this file, right inside the compared folder");
+            Click(removeBtns.Single(b => b.Tag as string == @"ignore-remove:\new.txt"));
+            var stop = await Dialog("Stop ignoring?");
+            Click(DialogButton(stop, "Remove rule"));
+            await Until(() => !t.IgnoredFiles.Contains(@"\new.txt"), "file rule removed");
+            Assert.Contains(@"Docs\report.txt", t.IgnoredFiles); // only that row's rule
+            Assert.DoesNotContain(Find<Border>(view, "IgnoreTable").GetVisualDescendants().OfType<Button>(), b => b.Tag as string == @"ignore-remove:\new.txt");
             Tab(view, "TabCompare");
             t.IgnoredFiles.Clear(); // later steps use these files
             store.SaveTargets();

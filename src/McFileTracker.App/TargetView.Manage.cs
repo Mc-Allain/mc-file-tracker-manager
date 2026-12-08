@@ -322,49 +322,104 @@ public partial class TargetView
         RebuildView();
     }
 
+    // Settings › Ignored folders and files: one table. Fixed column widths keep each ✕ right next to its rule.
+    const double IgnTypeW = 70, IgnRuleW = 250, IgnMatchW = 380, IgnActW = 44;
+
     void LoadIgnores()
     {
-        IgnoreUserList.Children.Clear();
-        if (_t.IgnoredFolders.Count == 0) IgnoreUserList.Children.Add(Ui.Text("None yet.", "muted", "small"));
+        var rows = new StackPanel();
+        rows.Children.Add(IgnoreRow(null, "Type", "Rule", "Matches", header: true));
+        int i = 0;
         foreach (var rule in _t.IgnoredFolders.ToList())
-        {
-            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-            row.Children.Add(Ui.Text(rule, "mono"));
-            var rm = Ui.Button("✕ Remove", "plain small danger", async (_, _) =>
-            {
-                bool ok = await Dialogs.Confirm(Win, "Stop ignoring?", $"\"{rule}\" will be included in comparisons again.", okText: "Remove rule");
-                if (!ok) return;
-                _t.IgnoredFolders.Remove(rule);
-                Store.SaveTargets();
-                LoadIgnores();
-                IgnoreChanged();
-            });
-            Grid.SetColumn(rm, 1);
-            row.Children.Add(rm);
-            IgnoreUserList.Children.Add(row);
-        }
-        IgnoreFileList.Children.Clear();
-        if (_t.IgnoredFiles.Count == 0) IgnoreFileList.Children.Add(Ui.Text("None yet.", "muted", "small"));
+            rows.Children.Add(IgnoreRow(i++, "Folder", rule, DescribeRule(rule, file: false), remove: () => RemoveIgnore(rule, file: false)));
         foreach (var rule in _t.IgnoredFiles.ToList())
+            rows.Children.Add(IgnoreRow(i++, "File", rule, DescribeRule(rule, file: true), remove: () => RemoveIgnore(rule, file: true)));
+        if (i == 0)
+            rows.Children.Add(IgnoreRow(i++, "", "None of your own yet", "add folders or files above", muted: true));
+        foreach (var f in IgnoreRules.DefaultFolders)
+            rows.Children.Add(IgnoreRow(i++, "Folder", f, "built in: every folder with that name", muted: true));
+        foreach (var f in IgnoreRules.TargetRootFolders)
+            rows.Children.Add(IgnoreRow(i++, "Folder", f, "built in: the app's folder, at the target root only", muted: true));
+        foreach (var f in IgnoreRules.DefaultFiles)
+            rows.Children.Add(IgnoreRow(i++, "File", f, "built in: every file " + (f.Contains('*') ? "matching that" : "with that name"), muted: true));
+        IgnoreTable.Child = rows;
+    }
+
+    /// <summary>What a rule matches, in words.</summary>
+    static string DescribeRule(string rule, bool file)
+    {
+        var what = file ? "file" : "folder";
+        bool wild = rule.IndexOfAny(new[] { '*', '?' }) >= 0;
+        if (rule.StartsWith('\\')) return $"only this {what}, right inside the compared folder";
+        if (rule.Contains('\\')) return wild ? $"only paths like this, from the compared folder" : $"only this {what}, at this path from the compared folder";
+        return wild ? $"every {what} matching that" : $"every {what} with that name";
+    }
+
+    /// <summary>A table row: striped, highlighted under the mouse; yours end with ✕, built-in ones with 🔒.</summary>
+    Control IgnoreRow(int? index, string type, string rule, string matches, bool header = false, bool muted = false, Func<Task>? remove = null)
+    {
+        var g = new Grid { ColumnDefinitions = new ColumnDefinitions($"{IgnTypeW},{IgnRuleW},{IgnMatchW},{IgnActW}"), MinHeight = 32 };
+        TextBlock Cell(string text, int col, params string[] cls)
         {
-            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-            row.Children.Add(Ui.Text(rule, "mono"));
-            var rm = Ui.Button("✕ Remove", "plain small danger", async (_, _) =>
-            {
-                bool ok = await Dialogs.Confirm(Win, "Stop ignoring?", $"\"{rule}\" will be included in comparisons again.", okText: "Remove rule");
-                if (!ok) return;
-                _t.IgnoredFiles.Remove(rule);
-                Store.SaveTargets();
-                LoadIgnores();
-                IgnoreChanged();
-            });
-            Grid.SetColumn(rm, 1);
-            row.Children.Add(rm);
-            IgnoreFileList.Children.Add(row);
+            var t = Ui.Text(text, cls);
+            t.TextWrapping = Avalonia.Media.TextWrapping.NoWrap;
+            t.TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis;
+            t.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center;
+            t.Margin = new Avalonia.Thickness(10, 0, 6, 0);
+            ToolTip.SetTip(t, text);
+            Grid.SetColumn(t, col);
+            g.Children.Add(t);
+            return t;
         }
-        IgnoreDefaultList.Children.Clear();
-        foreach (var d in IgnoreRules.DefaultsForDisplay)
-            IgnoreDefaultList.Children.Add(Ui.Text("🔒 " + d, "mono", "muted"));
+        var extra = header ? new[] { "small" } : muted ? new[] { "muted" } : Array.Empty<string>();
+        var c0 = Cell(type, 0, extra);
+        var c1 = Cell(rule, 1, header ? extra : extra.Append("mono").ToArray());
+        var c2 = Cell(matches, 2, header ? extra : extra.Append("small").ToArray());
+        if (header) foreach (var c in new[] { c0, c1, c2 }) c.FontWeight = Avalonia.Media.FontWeight.SemiBold;
+
+        var row = new Border { Child = g };
+        if (header)
+        {
+            row.Bind(Border.BackgroundProperty, row.GetResourceObservable("Panel2"));
+            row.BorderThickness = new Avalonia.Thickness(0, 0, 0, 1);
+            row.Bind(Border.BorderBrushProperty, row.GetResourceObservable("Line"));
+            return row;
+        }
+        var restKey = index % 2 == 1 ? "Panel2" : "Panel";
+        row.Bind(Border.BackgroundProperty, row.GetResourceObservable(restKey));
+        row.PointerEntered += (_, _) => row.Bind(Border.BackgroundProperty, row.GetResourceObservable("AccentSoft"));
+        row.PointerExited += (_, _) => row.Bind(Border.BackgroundProperty, row.GetResourceObservable(restKey));
+
+        if (remove != null)
+        {
+            var rm = Ui.Button("✕", "plain small danger", async (_, _) => await remove());
+            rm.Tag = "ignore-remove:" + rule;
+            rm.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center;
+            rm.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center;
+            ToolTip.SetTip(rm, $"Stop ignoring {rule}");
+            Grid.SetColumn(rm, 3);
+            g.Children.Add(rm);
+        }
+        else if (muted && type.Length > 0)
+        {
+            var lockIcon = Ui.Text("🔒", "muted", "small");
+            lockIcon.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center;
+            lockIcon.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center;
+            ToolTip.SetTip(lockIcon, "Built in: always ignored, can't be removed");
+            Grid.SetColumn(lockIcon, 3);
+            g.Children.Add(lockIcon);
+        }
+        return row;
+    }
+
+    async Task RemoveIgnore(string rule, bool file)
+    {
+        bool ok = await Dialogs.Confirm(Win, "Stop ignoring?", $"{(file ? "The file" : "The folder")} rule \"{rule}\" is removed: it will be included in comparisons again.", okText: "Remove rule");
+        if (!ok) return;
+        (file ? _t.IgnoredFiles : _t.IgnoredFolders).Remove(rule);
+        Store.SaveTargets();
+        LoadIgnores();
+        IgnoreChanged();
     }
 
     void IgnoreChanged()

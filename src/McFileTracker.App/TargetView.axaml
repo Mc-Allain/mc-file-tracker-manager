@@ -562,8 +562,6 @@
                   <Button Grid.Column="2" Classes="ghost" Content="Browse…" Click="BrowseIgnoreClick" ToolTip.Tip="Pick a folder; its name is added"/>
                 </Grid>
                 <Border x:Name="IgnoreErr" Classes="errbox" IsVisible="False"><TextBlock x:Name="IgnoreErrText"/></Border>
-                <TextBlock Classes="muted small" Text="Your folders"/>
-                <StackPanel x:Name="IgnoreUserList" Spacing="4"/>
                 <TextBlock Classes="h" Text="Files" Margin="0,10,0,0"/>
                 <TextBlock Classes="muted" TextWrapping="Wrap"
                            Text="A name (e.g. notes.txt or *.tmp) matches every file with that name; a path (e.g. Projects\notes.txt, or \notes.txt right inside the compared folder) is that one file, counted from the compared folder. A full path (C:\…) is turned into that, from the download path, a folder pair's folder or the target. Tip: right-click a file in the Compare results › Add file to ignored files."/>
@@ -573,10 +571,9 @@
                   <Button Grid.Column="2" Classes="ghost" Content="Browse file…" Click="BrowseIgnoreFileClick" ToolTip.Tip="Pick a file: that file only, or every file with its name"/>
                 </Grid>
                 <Border x:Name="IgnoreFileErr" Classes="errbox" IsVisible="False"><TextBlock x:Name="IgnoreFileErrText"/></Border>
-                <TextBlock Classes="muted small" Text="Your files"/>
-                <StackPanel x:Name="IgnoreFileList" Spacing="4"/>
-                <TextBlock Classes="muted small" Text="Built in (always ignored)" Margin="0,6,0,0"/>
-                <StackPanel x:Name="IgnoreDefaultList" Spacing="2"/>
+                <!-- every ignore rule: yours first, then the built-in ones (grey, locked) -->
+                <Border x:Name="IgnoreTable" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8"
+                        ClipToBounds="True" HorizontalAlignment="Left" Margin="0,10,0,0"/>
               </StackPanel>
             </Border>
           </StackPanel>
