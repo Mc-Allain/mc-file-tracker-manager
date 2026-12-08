@@ -216,7 +216,7 @@
             <StackPanel Spacing="8">
               <TextBlock Classes="muted small" TextWrapping="Wrap"
                          Text="Checks every file in Path A against Path B and all its subfolders, to find files already backed up somewhere else, and the ones that aren't backed up anywhere. Only reads; nothing is copied or changed."/>
-              <Grid ColumnDefinitions="140,*,Auto" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="8" RowSpacing="6">
+              <Grid ColumnDefinitions="140,*,Auto" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="8" RowSpacing="6">
                 <TextBlock Text="Search with" VerticalAlignment="Center" Classes="muted"/>
                 <ComboBox Grid.Column="1" x:Name="FindSourceBox" HorizontalAlignment="Stretch" MaxWidth="560" SelectionChanged="FindSourceChanged"/>
                 <TextBlock Grid.Row="1" Text="Path A (on the PC)" VerticalAlignment="Center" Classes="muted"/>
@@ -225,22 +225,9 @@
                 <TextBlock Grid.Row="2" Text="Path B (in the target)" VerticalAlignment="Center" Classes="muted"/>
                 <TextBox Grid.Row="2" Grid.Column="1" x:Name="FindB" Classes="mono" Watermark="Folder inside the target (empty = the whole target)"/>
                 <Button Grid.Row="2" Grid.Column="2" x:Name="FindBrowseBBtn" Classes="ghost" Content="Browse…" Click="FindBrowseB"/>
-                <TextBlock Grid.Row="3" x:Name="FindIgnALabel" Text="Ignore in A" VerticalAlignment="Center" Classes="muted"/>
-                <TextBox Grid.Row="3" Grid.Column="1" x:Name="FindIgnA" Classes="mono" Watermark="Subfolders of Path A to skip, separated by ;  e.g.  Temp; Projects\old"/>
-                <Button Grid.Row="3" Grid.Column="2" x:Name="FindIgnABtn" Classes="ghost" Content="Add…" Click="FindIgnAddA" ToolTip.Tip="Pick a folder inside Path A to skip"/>
-                <TextBlock Grid.Row="4" x:Name="FindIgnBLabel" Text="Ignore in B" VerticalAlignment="Center" Classes="muted"/>
-                <TextBox Grid.Row="4" Grid.Column="1" x:Name="FindIgnB" Classes="mono" Watermark="Subfolders of Path B to skip, separated by ;  e.g.  _old backups; Archive\2019"/>
-                <Button Grid.Row="4" Grid.Column="2" x:Name="FindIgnBBtn" Classes="ghost" Content="Add…" Click="FindIgnAddB" ToolTip.Tip="Pick a folder inside Path B to skip"/>
-                <TextBlock Grid.Row="5" x:Name="FindIgnFALabel" Text="Ignore files in A" VerticalAlignment="Center" Classes="muted"/>
-                <TextBox Grid.Row="5" Grid.Column="1" x:Name="FindIgnFA" Classes="mono" Watermark="Files of Path A to skip, separated by ;  e.g.  *.tmp; Projects\notes.txt"/>
-                <Button Grid.Row="5" Grid.Column="2" x:Name="FindIgnFABtn" Classes="ghost" Content="Add…" Click="FindIgnAddFA" ToolTip.Tip="Pick a file inside Path A to skip (that file only)"/>
-                <TextBlock Grid.Row="6" x:Name="FindIgnFBLabel" Text="Ignore files in B" VerticalAlignment="Center" Classes="muted"/>
-                <TextBox Grid.Row="6" Grid.Column="1" x:Name="FindIgnFB" Classes="mono" Watermark="Files of Path B to skip, separated by ;  e.g.  Thumbs (1).db; \readme.txt"/>
-                <Button Grid.Row="6" Grid.Column="2" x:Name="FindIgnFBBtn" Classes="ghost" Content="Add…" Click="FindIgnAddFB" ToolTip.Tip="Pick a file inside Path B to skip (that file only)"/>
               </Grid>
-              <StackPanel x:Name="FindIgnoreGroup" Spacing="8" IsVisible="False"/>
-              <TextBlock Classes="muted small" TextWrapping="Wrap"
-                         Text="Ignore lists: a name (Temp, notes.txt) skips every folder or file with that name; a path with \ (Projects\old, \notes.txt) is that one, counted from Path A or B; * and ? are wildcards. Each folder pair keeps its own lists until the app closes. The folders you added in the target's Settings › Ignored folders aren't used here; the built-in ones are."/>
+              <!-- one line: "Ignored folders and files… (n)" and what's ignored; the lists are edited in a dialog -->
+              <StackPanel x:Name="FindIgnoreGroup" Spacing="8"/>
               <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
                 <CheckBox x:Name="FindContent" Content="Also find renamed copies (compare contents: slower, reads files with matching sizes)"/>
                 <Button Grid.Column="1" Classes="ghost" Content="Export CSV" Click="FindExportClick"/>

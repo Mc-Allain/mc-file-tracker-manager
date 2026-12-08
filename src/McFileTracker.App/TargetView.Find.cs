@@ -47,7 +47,6 @@ public partial class TargetView
     void InitFind()
     {
         FindA.Text = _t.DownloadPath;
-        InitIgnoreBoxes();
         RefreshFindSources();
     }
 
@@ -110,7 +109,6 @@ public partial class TargetView
     static readonly Dictionary<string, (string A, string B)> SessionIgnores = new();
     /// <summary>Ignored files, same keys: "Ignore files in A / B".</summary>
     static readonly Dictionary<string, (string A, string B)> SessionFileIgnores = new();
-    bool _loadingIgnores;
 
     string IgnoreKey(string? recordId) => $"{_t.Id}:{recordId ?? "custom"}";
     static (string A, string B) GetIgnores(string key) => SessionIgnores.TryGetValue(key, out var v) ? v : ("", "");
@@ -141,58 +139,66 @@ public partial class TargetView
         return list;
     }
 
-    void InitIgnoreBoxes()
+    /// <summary>Whose ignore lists a search uses: Custom, or each folder pair, with the folders a Browse… starts in.</summary>
+    sealed record IgnorePair(string Key, string Name, string? BaseA, string? BaseB);
+
+    List<IgnorePair> IgnorePairsFor(SourceOption o)
     {
-        FindIgnA.TextChanged += (_, _) => { if (!_loadingIgnores) SetIgnores(SingleIgnoreKey(), FindIgnA.Text, null); };
-        FindIgnB.TextChanged += (_, _) => { if (!_loadingIgnores) SetIgnores(SingleIgnoreKey(), null, FindIgnB.Text); };
-        FindIgnFA.TextChanged += (_, _) => { if (!_loadingIgnores) SetFileIgnores(SingleIgnoreKey(), FindIgnFA.Text, null); };
-        FindIgnFB.TextChanged += (_, _) => { if (!_loadingIgnores) SetFileIgnores(SingleIgnoreKey(), null, FindIgnFB.Text); };
+        string? InTarget(string sub) => _root == null ? null : sub.Length == 0 ? _root : Path.Combine(_root, sub);
+        if (o.Kind == "custom")
+            return new() { new(IgnoreKey(null), "Custom", (FindA.Text ?? "").Trim(), InTarget(PathUtil.CleanRel(FindB.Text ?? ""))) };
+        return FindRecords(o).Select(r => new IgnorePair(IgnoreKey(r.Id), r.Name, r.PcFolder, InTarget(PathUtil.CleanRel(r.TargetSubPath)))).ToList();
     }
 
-    /// <summary>Whose lists the two boxes on the tab show: Custom, the folder pair, or a pair group's only folder pair.</summary>
-    string SingleIgnoreKey()
+    /// <summary>A folder pair's (or Custom's) four lists, for tests and the summary.</summary>
+    public (List<string> A, List<string> B, List<string> FileA, List<string> FileB) FindIgnores(string? recordId)
     {
-        var o = FindSource;
-        if (o.Kind == "custom") return IgnoreKey(null);
-        var recs = FindRecords(o);
-        return IgnoreKey(recs.Count > 0 ? recs[0].Id : null);
+        var k = IgnoreKey(recordId);
+        return (IgnoreList(k, true), IgnoreList(k, false), IgnoreList(k, true, true), IgnoreList(k, false, true));
     }
 
-    /// <summary>Custom and a single folder pair: two boxes on the tab. A pair group with 2+ folder pairs: a button
-    /// that opens the ignored-folders dialog.</summary>
+    /// <summary>The one line on the tab: a button that opens the ignore lists, and what's ignored.</summary>
     void ShowIgnoreBoxes(SourceOption o)
     {
-        bool group = o.Kind == "preset" && FindRecords(o).Count >= 2;
-        foreach (var c in new Control[] { FindIgnA, FindIgnB, FindIgnABtn, FindIgnBBtn, FindIgnALabel, FindIgnBLabel,
-                     FindIgnFA, FindIgnFB, FindIgnFABtn, FindIgnFBBtn, FindIgnFALabel, FindIgnFBLabel }) c.IsVisible = !group;
-        FindIgnoreGroup.IsVisible = group;
         FindIgnoreGroup.Children.Clear();
-        if (!group)
+        var pairs = IgnorePairsFor(o);
+        int Count(string k) => IgnoreList(k, true).Count + IgnoreList(k, false).Count + IgnoreList(k, true, true).Count + IgnoreList(k, false, true).Count;
+        int n = pairs.Sum(p => Count(p.Key));
+        string Side(string k, bool a) => string.Join(", ", IgnoreList(k, a).Concat(IgnoreList(k, a, true)));
+        string Rules(string k)
         {
-            _loadingIgnores = true;
-            var (a, b) = GetIgnores(SingleIgnoreKey());
-            FindIgnA.Text = a;
-            FindIgnB.Text = b;
-            var (fa, fb) = GetFileIgnores(SingleIgnoreKey());
-            FindIgnFA.Text = fa;
-            FindIgnFB.Text = fb;
-            _loadingIgnores = false;
-            return;
+            var a = Side(k, true); var b = Side(k, false);
+            return string.Join(" · ", new[] { a.Length > 0 ? "A: " + a : "", b.Length > 0 ? "B: " + b : "" }.Where(x => x.Length > 0));
         }
-        var recs = FindRecords(o);
-        int Total(string k) => IgnoreList(k, true).Count + IgnoreList(k, false).Count + IgnoreList(k, true, true).Count + IgnoreList(k, false, true).Count;
-        int n = recs.Sum(r => Total(IgnoreKey(r.Id)));
+        string Counts(string k)
+        {
+            int a = IgnoreList(k, true).Count + IgnoreList(k, true, true).Count, b = IgnoreList(k, false).Count + IgnoreList(k, false, true).Count;
+            return $"{a} in A, {b} in B";
+        }
+        var withAny = pairs.Where(p => Count(p.Key) > 0).ToList();
+        string summary;
+        if (withAny.Count == 0) summary = pairs.Count > 1 ? "Nothing ignored for this pair group's folder pairs." : "Nothing ignored.";
+        else
+        {
+            bool many = pairs.Count > 1;
+            summary = string.Join("  ·  ", withAny.Select(p => (many ? p.Name + ": " : "") + Rules(p.Key)));
+            if (summary.Length > 110) summary = string.Join("  ·  ", withAny.Select(p => (many ? p.Name + ": " : "") + Counts(p.Key)));
+        }
         var row = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 10 };
-        var btn = Ui.Button($"Ignored folders… ({n})", "ghost", async (_, _) => { await IgnoreDialog(recs); ShowIgnoreBoxes(FindSource); });
+        var btn = Ui.Button($"Ignored folders and files… ({n})", "ghost", async (_, _) => { await IgnoreDialog(IgnorePairsFor(FindSource)); ShowIgnoreBoxes(FindSource); });
         btn.Name = "FindIgnoreDialogBtn";
+        ToolTip.SetTip(btn, "Folders and files left out of Path A or Path B in this search, until the app closes");
         row.Children.Add(btn);
-        var summary = string.Join("  ·  ", recs
-            .Select(r => (r.Name, A: IgnoreList(IgnoreKey(r.Id), true).Count + IgnoreList(IgnoreKey(r.Id), true, true).Count,
-                                  B: IgnoreList(IgnoreKey(r.Id), false).Count + IgnoreList(IgnoreKey(r.Id), false, true).Count))
-            .Where(x => x.A + x.B > 0)
-            .Select(x => $"{x.Name}: {x.A} in A, {x.B} in B"));
-        var sumText = Ui.Text(summary.Length > 0 ? summary : "No ignored folders for this pair group's folder pairs.", "muted", "small");
+        var sumText = Ui.Text(summary, "muted", "small");
+        sumText.Name = "FindIgnoreSummary";
+        sumText.TextWrapping = Avalonia.Media.TextWrapping.NoWrap;
+        sumText.TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis;
+        sumText.MaxWidth = 900;
         sumText.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center;
+        if (withAny.Count > 0)
+            ToolTip.SetTip(sumText, string.Join("\n", withAny.Select(p => (pairs.Count > 1 ? p.Name + "\n" : "")
+                + string.Join("\n", IgnoreList(p.Key, true).Select(x => "  A folder: " + x).Concat(IgnoreList(p.Key, true, true).Select(x => "  A file:   " + x))
+                    .Concat(IgnoreList(p.Key, false).Select(x => "  B folder: " + x)).Concat(IgnoreList(p.Key, false, true).Select(x => "  B file:   " + x))))));
         row.Children.Add(sumText);
         FindIgnoreGroup.Children.Add(row);
     }
@@ -210,104 +216,131 @@ public partial class TargetView
         else SetIgnores(key, a ? text : null, a ? null : text);
     }
 
-    /// <summary>Ignored folders of a pair group's folder pairs: shows only the pairs that have some, each entry with ✕;
-    /// "+ Add" picks the folder pair, then A or B, then a folder (picker) or a typed name.</summary>
-    async Task IgnoreDialog(List<Record> recs)
+    /// <summary>The ignore lists for this search: a table of every rule (with ✕), and a form to add one: the folder
+    /// pair (pair groups only), A or B, folder or file, then a typed name/path or Browse….</summary>
+    async Task IgnoreDialog(List<IgnorePair> pairs)
     {
-        var d = new DialogWindow("Ignored folders for Find copies", 680);
-        d.Body.Children.Add(Ui.Text("Folders skipped in this search, per folder pair. Kept until the app closes. A name (Temp) skips that folder at any depth; a path with \\ counts from the folder pair's folder; * and ? are wildcards.", "muted"));
-        var list = new StackPanel { Spacing = 10 };
-        d.Body.Children.Add(new ScrollViewer { MaxHeight = 300, Content = list });
+        bool many = pairs.Count > 1;
+        var d = new DialogWindow("Ignored folders and files for Find copies", 760);
+        d.Body.Children.Add(Ui.Text((many ? "Left out of this search, per folder pair. " : "Left out of this search. ")
+            + "Kept until the app closes; the target's own ignored folders and files aren't used here (the built-in ones are). "
+            + "A name (Temp, notes.txt) skips every folder or file with that name; a path with \\ (Projects\\old) is that one, counted from Path A or B, "
+            + "and a leading \\ (\\notes.txt) means right inside it. * and ? are wildcards.", "muted"));
+        var table = new Border { BorderThickness = new Avalonia.Thickness(1), CornerRadius = new Avalonia.CornerRadius(8), ClipToBounds = true,
+                                 HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left, Name = "FindIgnTable" };
+        table.Bind(Border.BorderBrushProperty, table.GetResourceObservable("Line"));
+        d.Body.Children.Add(new ScrollViewer { MaxHeight = 300, Content = table });
+        string cols = (many ? "150," : "") + "110,70,300,44";
+
+        Control Row(int? i, string? pair, string side, string type, string rule, Action? remove)
+        {
+            var g = new Grid { ColumnDefinitions = new ColumnDefinitions(cols), RowDefinitions = { new RowDefinition(GridLength.Auto) { MinHeight = 30 } } };
+            int c = 0;
+            void Cell(string text, params string[] cls)
+            {
+                var t = Ui.Text(text, cls);
+                t.TextWrapping = Avalonia.Media.TextWrapping.NoWrap;
+                t.TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis;
+                t.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center;
+                t.Margin = new Avalonia.Thickness(10, 0, 6, 0);
+                if (i == null) t.FontWeight = Avalonia.Media.FontWeight.SemiBold;
+                ToolTip.SetTip(t, text);
+                Grid.SetColumn(t, c++);
+                g.Children.Add(t);
+            }
+            if (many) Cell(pair ?? "", i == null ? new[] { "small" } : Array.Empty<string>());
+            Cell(side, i == null ? new[] { "small" } : Array.Empty<string>());
+            Cell(type, i == null ? new[] { "small" } : Array.Empty<string>());
+            Cell(rule, i == null ? new[] { "small" } : new[] { "mono" });
+            if (remove != null)
+            {
+                var rm = Ui.Button("✕", "plain small danger", (_, _) => remove());
+                rm.Tag = $"find-ign-remove:{side[0]}:{type}:{rule}";
+                rm.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center;
+                rm.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center;
+                ToolTip.SetTip(rm, $"Stop ignoring {rule}");
+                Grid.SetColumn(rm, c);
+                g.Children.Add(rm);
+            }
+            var border = new Border { Child = g };
+            var key = i == null ? "Panel2" : i % 2 == 1 ? "Panel2" : "Panel";
+            border.Bind(Border.BackgroundProperty, border.GetResourceObservable(key));
+            if (i != null)
+            {
+                border.PointerEntered += (_, _) => border.Bind(Border.BackgroundProperty, border.GetResourceObservable("AccentSoft"));
+                border.PointerExited += (_, _) => border.Bind(Border.BackgroundProperty, border.GetResourceObservable(key));
+            }
+            return border;
+        }
 
         void Rebuild()
         {
-            list.Children.Clear();
-            bool any = false;
-            foreach (var r in recs)
-            {
-                var key = IgnoreKey(r.Id);
-                var a = IgnoreList(key, true);
-                var b = IgnoreList(key, false);
-                var fa = IgnoreList(key, true, true);
-                var fb = IgnoreList(key, false, true);
-                if (a.Count + b.Count + fa.Count + fb.Count == 0) continue;
-                any = true;
-                var box = new StackPanel { Spacing = 3 };
-                box.Children.Add(Ui.Text(r.Name, "h"));
-                void Entries(List<string> items, bool isA, bool files = false)
-                {
-                    foreach (var item in items)
+            var rows = new StackPanel();
+            rows.Children.Add(Row(null, "Folder pair", "Side", "Type", "Rule", null));
+            int i = 0;
+            foreach (var p in pairs)
+                foreach (var (isA, files) in new[] { (true, false), (true, true), (false, false), (false, true) })
+                    foreach (var item in IgnoreList(p.Key, isA, files))
                     {
-                        var g = new Grid { ColumnDefinitions = new ColumnDefinitions("150,*,Auto"), ColumnSpacing = 8 };
-                        var side = Ui.Text((isA ? "A (PC side)" : "B (target side)") + (files ? " · file" : " · folder"), "muted", "small");
-                        side.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center;
-                        g.Children.Add(side);
-                        var t = Ui.Text(item, "mono");
-                        t.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center;
-                        Grid.SetColumn(t, 1);
-                        g.Children.Add(t);
-                        var rm = Ui.Button("✕", "plain small danger", (_, _) =>
+                        var (k, a, f, it) = (p.Key, isA, files, item);
+                        rows.Children.Add(Row(i++, p.Name, a ? "A (PC)" : "B (target)", f ? "File" : "Folder", it, () =>
                         {
-                            var cur = IgnoreList(key, isA, files);
-                            cur.RemoveAll(x => PathUtil.Cmp.Equals(x, item));
-                            SetIgnoreList(key, isA, cur, files);
+                            var cur = IgnoreList(k, a, f);
+                            cur.RemoveAll(x => PathUtil.Cmp.Equals(x, it));
+                            SetIgnoreList(k, a, cur, f);
                             Rebuild();
-                        });
-                        ToolTip.SetTip(rm, "Stop ignoring it");
-                        Grid.SetColumn(rm, 2);
-                        g.Children.Add(rm);
-                        box.Children.Add(g);
+                        }));
                     }
-                }
-                Entries(a, true);
-                Entries(b, false);
-                Entries(fa, true, true);
-                Entries(fb, false, true);
-                list.Children.Add(box);
+            if (i == 0)
+            {
+                var none = Ui.Text("Nothing ignored yet. Add a folder or file below.", "muted");
+                none.Margin = new Avalonia.Thickness(10, 8);
+                rows.Children.Add(none);
             }
-            if (!any) list.Children.Add(Ui.Text("Nothing ignored yet. Add a folder or file below.", "muted"));
+            table.Child = rows;
         }
         Rebuild();
 
-        // + Add: folder pair, side, folder
-        var add = new Border { Padding = new Avalonia.Thickness(10), CornerRadius = new Avalonia.CornerRadius(8), Background = Ui.Brush("Panel2") };
+        // + Add: (folder pair), side, folder or file, name
+        var add = new Border { Padding = new Avalonia.Thickness(10), CornerRadius = new Avalonia.CornerRadius(8) };
+        add.Bind(Border.BackgroundProperty, add.GetResourceObservable("Panel2"));
         var form = new StackPanel { Spacing = 8 };
         form.Children.Add(Ui.Text("+ Add ignored folder or file", "h"));
-        var pairBox = new ComboBox { ItemsSource = recs.Select(r => r.Name).ToList(), SelectedIndex = 0, MinWidth = 220, Name = "IgnPair" };
+        var pairBox = new ComboBox { ItemsSource = pairs.Select(p => p.Name).ToList(), SelectedIndex = 0, MinWidth = 220, Name = "IgnPair", IsVisible = many };
         var sideA = new RadioButton { GroupName = "ignside", Content = "A (PC side)", IsChecked = true, Name = "IgnSideA" };
         var sideB = new RadioButton { GroupName = "ignside", Content = "B (target side)", Name = "IgnSideB" };
-        var r1 = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 12 };
-        r1.Children.Add(pairBox); r1.Children.Add(sideA); r1.Children.Add(sideB);
-        form.Children.Add(r1);
         var kindFolder = new RadioButton { GroupName = "ignkind", Content = "Folder", IsChecked = true, Name = "IgnKindFolder" };
         var kindFile = new RadioButton { GroupName = "ignkind", Content = "File", Name = "IgnKindFile" };
-        form.Children.Add(new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 12, Children = { kindFolder, kindFile } });
+        var sep = Ui.Text("|", "muted");
+        sep.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center;
+        form.Children.Add(new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 12, Children = { pairBox, sideA, sideB, sep, kindFolder, kindFile } });
         var nameBox = new TextBox { Watermark = "Name or path, e.g. Temp, Projects\\old, *.tmp or \\notes.txt", Name = "IgnName" };
         nameBox.Classes.Add("mono");
         var err = Ui.Err("");
         err.IsVisible = false;
-        Record Pair() => recs[Math.Max(0, pairBox.SelectedIndex)];
+        IgnorePair Pair() => pairs[Math.Max(0, pairBox.SelectedIndex)];
         var browse = Ui.Button("Browse…", "ghost", async (_, _) =>
         {
-            var r = Pair();
+            var p = Pair();
             bool isA = sideA.IsChecked == true;
-            var baseDir = isA ? r.PcFolder : (_root == null ? null : Path.Combine(_root, r.TargetSubPath));
+            var baseDir = isA ? p.BaseA : p.BaseB;
+            var where = isA ? "Path A" : "Path B";
             var rel = kindFile.IsChecked == true
-                ? await PickFileInside(baseDir, isA ? $"{r.Name}: file inside its PC folder to skip" : $"{r.Name}: file inside its target folder to skip")
-                : await PickSubfolder(baseDir, isA ? $"{r.Name}: folder inside its PC folder to skip" : $"{r.Name}: folder inside its target folder to skip");
+                ? await PickFileInside(baseDir, (many ? p.Name + ": " : "") + $"file inside {where} to skip")
+                : await PickSubfolder(baseDir, (many ? p.Name + ": " : "") + $"folder inside {where} to skip");
             if (rel != null) nameBox.Text = rel;
         });
-        var addBtn = Ui.Button("Add", "accent", (_, _) =>
+        void AddNow()
         {
             var value = (nameBox.Text ?? "").Trim();
             if (ParseIgnores(value, out var e) is not { Count: > 0 } parsed)
             {
-                ((TextBlock)err.Child!).Text = e ?? "Enter a folder name or path, or use Browse…";
+                ((TextBlock)err.Child!).Text = e ?? "Enter a folder or file name or path, or use Browse…";
                 err.IsVisible = true;
                 return;
             }
             err.IsVisible = false;
-            var key = IgnoreKey(Pair().Id);
+            var key = Pair().Key;
             bool isA = sideA.IsChecked == true;
             bool files = kindFile.IsChecked == true;
             var cur = IgnoreList(key, isA, files);
@@ -315,7 +348,9 @@ public partial class TargetView
             SetIgnoreList(key, isA, cur, files);
             nameBox.Text = "";
             Rebuild();
-        });
+        }
+        nameBox.KeyDown += (_, e) => { if (e.Key == Avalonia.Input.Key.Enter) { e.Handled = true; AddNow(); } };
+        var addBtn = Ui.Button("Add", "accent", (_, _) => AddNow());
         addBtn.Name = "IgnAdd";
         var r2 = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), ColumnSpacing = 8 };
         r2.Children.Add(nameBox);
@@ -325,15 +360,8 @@ public partial class TargetView
         form.Children.Add(err);
         add.Child = form;
         d.Body.Children.Add(add);
-        d.AddButton("Close", "accent", () => d.Close(), isDefault: true, isCancel: true);
+        d.AddButton("Close", "accent", () => d.Close(), isCancel: true);
         await d.ShowDialog(Win);
-    }
-
-    static string AppendIgnore(string? current, string rel)
-    {
-        var parts = (current ?? "").Split(';').Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
-        if (!parts.Contains(rel, PathUtil.Cmp)) parts.Add(rel);
-        return string.Join("; ", parts);
     }
 
     /// <summary>Picks a folder inside <paramref name="baseDir"/> and returns its path relative to it.</summary>
@@ -358,41 +386,6 @@ public partial class TargetView
         if (p == null) return null;
         if (!PathUtil.IsSameOrInside(p, baseDir)) { Win.ShowToast("Pick a file inside it.", error: true); return null; }
         return IgnoreRules.PathRule(Path.GetRelativePath(PathUtil.Normalize(baseDir), PathUtil.Normalize(p)));
-    }
-
-    string? FindBaseA() => FindSource.Kind == "custom" ? (FindA.Text ?? "").Trim() : FindRecords(FindSource).FirstOrDefault()?.PcFolder;
-
-    string? FindBaseB()
-    {
-        var sub = FindSource.Kind == "custom" ? PathUtil.CleanRel(FindB.Text ?? "") : FindRecords(FindSource).FirstOrDefault()?.TargetSubPath ?? "";
-        return _root == null ? null : sub.Length == 0 ? _root : Path.Combine(_root, sub);
-    }
-
-    async void FindIgnAddFA(object? s, RoutedEventArgs e)
-    {
-        var rel = await PickFileInside(FindBaseA(), "File inside Path A to skip");
-        if (rel != null) FindIgnFA.Text = AppendIgnore(FindIgnFA.Text, rel);
-    }
-
-    async void FindIgnAddFB(object? s, RoutedEventArgs e)
-    {
-        var rel = await PickFileInside(FindBaseB(), "File inside Path B to skip");
-        if (rel != null) FindIgnFB.Text = AppendIgnore(FindIgnFB.Text, rel);
-    }
-
-    async void FindIgnAddA(object? s, RoutedEventArgs e)
-    {
-        var baseDir = FindSource.Kind == "custom" ? (FindA.Text ?? "").Trim() : FindRecords(FindSource).FirstOrDefault()?.PcFolder;
-        var rel = await PickSubfolder(baseDir, "Folder inside Path A to skip");
-        if (rel != null) FindIgnA.Text = AppendIgnore(FindIgnA.Text, rel);
-    }
-
-    async void FindIgnAddB(object? s, RoutedEventArgs e)
-    {
-        var sub = FindSource.Kind == "custom" ? PathUtil.CleanRel(FindB.Text ?? "") : FindRecords(FindSource).FirstOrDefault()?.TargetSubPath ?? "";
-        var baseDir = _root == null ? null : sub.Length == 0 ? _root : Path.Combine(_root, sub);
-        var rel = await PickSubfolder(baseDir, "Folder inside Path B to skip");
-        if (rel != null) FindIgnB.Text = AppendIgnore(FindIgnB.Text, rel);
     }
 
     async void FindRecordClick(object? s, RoutedEventArgs e)

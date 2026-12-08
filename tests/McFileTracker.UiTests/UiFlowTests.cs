@@ -467,9 +467,38 @@ public class UiFlowTests
             Assert.Contains(frows, r => r.PathText == @"Photos\2025\new1.jpg" && r.Item.Status == FindStatus.SamePlace && r.Item.Locations.Count == 2 && r.Item.Locations[0] == r.PathText);
             // the target's Ignored folders (node_modules) don't apply in Find copies: its file shows up as not found
             Assert.Equal(new[] { @"node_modules\x.js" }, frows.Where(r => r.Item.Status == FindStatus.NotFound).Select(r => r.PathText));
-            // ...until it's put in this search's own "Ignore in A"
-            Find<TextBox>(view, "FindIgnA").Text = "node_modules";
-            Pump();
+            // ...until it's put in this search's own ignore list (one button on the tab, edited in a dialog)
+            Button FindIgnBtn() => Find<StackPanel>(view, "FindIgnoreGroup").GetVisualDescendants().OfType<Button>().Single();
+            string FindIgnSummary() => Find<StackPanel>(view, "FindIgnoreGroup").GetVisualDescendants().OfType<TextBlock>().Single(x => x.Name == "FindIgnoreSummary").Text ?? "";
+            async Task FindIgnoreAdd(string rule, bool sideB = false, bool file = false)
+            {
+                Click(FindIgnBtn());
+                var dlg = await Dialog("Ignored folders and files for Find copies");
+                dlg.GetVisualDescendants().OfType<RadioButton>().Single(r => r.Name == (sideB ? "IgnSideB" : "IgnSideA")).IsChecked = true;
+                dlg.GetVisualDescendants().OfType<RadioButton>().Single(r => r.Name == (file ? "IgnKindFile" : "IgnKindFolder")).IsChecked = true;
+                dlg.GetVisualDescendants().OfType<TextBox>().Single(x => x.Name == "IgnName").Text = rule;
+                Click(dlg.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "IgnAdd"));
+                Pump();
+                Click(DialogButton(dlg, "Close"));
+                await Until(() => DialogWindow.Open.Count == 0, "ignore dialog closed");
+                Pump();
+            }
+            async Task FindIgnoreRemove(string tag)
+            {
+                Click(FindIgnBtn());
+                var dlg = await Dialog("Ignored folders and files for Find copies");
+                Click(dlg.GetVisualDescendants().OfType<Button>().Single(b => b.Tag as string == tag));
+                Pump();
+                Click(DialogButton(dlg, "Close"));
+                await Until(() => DialogWindow.Open.Count == 0, "ignore dialog closed");
+                Pump();
+            }
+            Assert.Equal("Ignored folders and files… (0)", FindIgnBtn().Content);
+            Assert.Equal("Nothing ignored.", FindIgnSummary());
+            Assert.Empty(Find<StackPanel>(view, "FindIgnoreGroup").GetVisualDescendants().OfType<TextBox>()); // no boxes on the tab
+            await FindIgnoreAdd("node_modules");
+            Assert.Equal("Ignored folders and files… (1)", FindIgnBtn().Content);
+            Assert.Equal("A: node_modules", FindIgnSummary());
             Click(Find<Button>(view, "FindBtn"));
             await Until(() => !view.IsBusy && view.FindView.All(r => !r.PathText.StartsWith("node_modules")), "find with ignore");
             frows = view.FindView;
@@ -484,20 +513,23 @@ public class UiFlowTests
             var ia = await Dialog("Ignore in A");
             Assert.Equal(@"Photos\2025", ia.GetVisualDescendants().OfType<ComboBox>().Single().SelectedItem);
             Click(DialogButton(ia, "Ignore"));
-            await Until(() => Find<TextBox>(view, "FindIgnA").Text == @"node_modules; Photos\2025", "ignore in A text");
+            await Until(() => view.FindIgnores(null).A.SequenceEqual(new[] { "node_modules", @"Photos\2025" }), "ignore in A list");
+            Assert.Equal(@"A: node_modules, Photos\2025", FindIgnSummary()); // the summary updates at once
             Assert.DoesNotContain(view.FindView, r => r.PathText.StartsWith(@"Photos\2025"));
             Assert.Contains(view.FindView, r => r.PathText == "new.txt");
             fGrid.SelectedItem = view.FindView.First(r => r.PathText == @"Docs\report.txt");
             FMenu("Ignore found copy's folder in B…").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             var ib = await Dialog("Ignore in B");
             Click(DialogButton(ib, "Ignore"));
-            await Until(() => Find<TextBox>(view, "FindIgnB").Text == @"\Docs", "ignore in B text");
+            await Until(() => view.FindIgnores(null).B.SequenceEqual(new[] { @"\Docs" }), "ignore in B list");
             Assert.Contains(view.FindView, r => r.PathText == @"Docs\report.txt"); // B: rows stay until searching again
             Click(Find<Button>(view, "FindBtn"));
             await Until(() => !view.IsBusy && view.FindView.Any(r => r.PathText == @"Docs\report.txt" && r.Item.Status == FindStatus.NotFound), "find with B ignore");
-            Find<TextBox>(view, "FindIgnA").Text = "node_modules";
-            Find<TextBox>(view, "FindIgnB").Text = "";
-            Pump();
+            Shot(win, "12c1-find-ignore-summary");
+            await FindIgnoreRemove(@"find-ign-remove:A:Folder:Photos\2025");
+            await FindIgnoreRemove(@"find-ign-remove:B:Folder:\Docs");
+            Assert.Equal(new[] { "node_modules" }, view.FindIgnores(null).A);
+            Assert.Empty(view.FindIgnores(null).B);
             Click(Find<Button>(view, "FindBtn"));
             await Until(() => !view.IsBusy && view.FindView.Any(r => r.PathText == @"Docs\report.txt" && r.Item.Status != FindStatus.NotFound), "find again");
             frows = view.FindView;
@@ -507,14 +539,14 @@ public class UiFlowTests
             FMenu("Ignore this file in A…").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             var ifa = await Dialog("Ignore files in A");
             Click(DialogButton(ifa, "Ignore"));
-            await Until(() => Find<TextBox>(view, "FindIgnFA").Text == @"\new.txt", "ignore file in A text");
+            await Until(() => view.FindIgnores(null).FileA.SequenceEqual(new[] { @"\new.txt" }), "ignore file in A list");
+            Assert.Equal(@"A: node_modules, \new.txt", FindIgnSummary());
             Assert.DoesNotContain(view.FindView, r => r.PathText == "new.txt");
             Shot(win, "12c2-find-ignore-file");
             Click(Find<Button>(view, "FindBtn")); // the search itself skips it too
             await Until(() => !view.IsBusy, "find with file ignore");
             Assert.DoesNotContain(view.FindView, r => r.PathText == "new.txt");
-            Find<TextBox>(view, "FindIgnFA").Text = "";
-            Pump();
+            await FindIgnoreRemove(@"find-ign-remove:A:File:\new.txt");
             Click(Find<Button>(view, "FindBtn"));
             await Until(() => !view.IsBusy && view.FindView.Any(r => r.PathText == "new.txt"), "find without file ignore");
             frows = view.FindView;
@@ -631,13 +663,13 @@ public class UiFlowTests
             Assert.Equal(2, cv.Groups!.Count);
             Assert.All(view.FindView, r => Assert.Contains(" not found · ", r.Group));
 
-            // a pair group with 2+ folder pairs: no boxes on the tab, a button opens the ignored-folders dialog
-            Assert.False(Find<TextBox>(view, "FindIgnA").IsVisible);
+            // a pair group: the same button; its dialog also asks which folder pair
             Assert.Empty(Find<StackPanel>(view, "FindIgnoreGroup").GetVisualDescendants().OfType<TextBox>());
             var ignBtn = Find<StackPanel>(view, "FindIgnoreGroup").GetVisualDescendants().OfType<Button>().Single();
-            Assert.Equal("Ignored folders… (0)", ignBtn.Content);
+            Assert.Equal("Ignored folders and files… (0)", ignBtn.Content);
             Click(ignBtn);
-            var igd = await Dialog("Ignored folders for Find copies");
+            var igd = await Dialog("Ignored folders and files for Find copies");
+            Assert.True(igd.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "IgnPair").IsVisible);
             Assert.Contains(igd.GetVisualDescendants().OfType<TextBlock>(), tb => tb.Text == "Nothing ignored yet. Add a folder or file below.");
             igd.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "IgnPair").SelectedIndex =
                 t.Records.Where(r => t.Presets[0].RecordIds.Contains(r.Id)).ToList().FindIndex(r => r.Name == "Photos");
@@ -650,28 +682,34 @@ public class UiFlowTests
             igd.GetVisualDescendants().OfType<TextBox>().Single(x => x.Name == "IgnName").Text = "*.none";
             Click(igd.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "IgnAdd"));
             Pump();
-            Assert.Contains(igd.GetVisualDescendants().OfType<TextBlock>(), tb => tb.Text == "B (target side) · file");
+            Assert.Contains(igd.GetVisualDescendants().OfType<Button>(), b => b.Tag as string == "find-ign-remove:B:File:*.none");
             Shot(igd, "13g-ignore-dialog");
-            // only the folder pair that has ignored folders is listed
-            var listed = igd.GetVisualDescendants().OfType<TextBlock>().Where(x => x.Classes.Contains("h")).Select(x => x.Text).ToList();
+            // the table lists only rules, so only the folder pair that has some appears in it
+            var listed = igd.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "FindIgnTable").GetVisualDescendants().OfType<TextBlock>().Select(x => x.Text).ToList();
             Assert.Contains("Photos", listed);
             Assert.DoesNotContain("Docs", listed);
             Click(DialogButton(igd, "Close"));
             await Until(() => DialogWindow.Open.Count == 0, "ignore dialog closed");
-            Assert.Equal("Ignored folders… (2)", Find<StackPanel>(view, "FindIgnoreGroup").GetVisualDescendants().OfType<Button>().Single().Content);
+            Assert.Equal("Ignored folders and files… (2)", Find<StackPanel>(view, "FindIgnoreGroup").GetVisualDescendants().OfType<Button>().Single().Content);
+            Assert.Equal("Photos: A: 2025 · B: *.none", FindIgnSummary());
             Click(Find<Button>(view, "FindBtn"));
             await Until(() => !view.IsBusy && view.FindView.Where(r => r.PairName == "Photos").All(r => !r.PathText.StartsWith("2025")), "group find with ignore");
             Assert.Contains(view.FindView, r => r.PairName == "Docs"); // the other pair isn't affected
             Assert.Contains(view.FindView, r => r.PairName == "Photos" && r.PathText == @"2024\a.jpg");
 
-            // a single folder pair keeps the two boxes on the tab, and shares Photos' lists
+            // the single folder pair shares Photos' lists
             var fsb = Find<ComboBox>(view, "FindSourceBox");
             fsb.SelectedItem = ((List<SourceOption>)fsb.ItemsSource!).First(x => x.Display == "Folder pair: Photos");
             Pump();
-            Assert.True(Find<TextBox>(view, "FindIgnA").IsVisible);
-            Assert.Equal("2025", Find<TextBox>(view, "FindIgnA").Text);
-            Assert.Equal("*.none", Find<TextBox>(view, "FindIgnFB").Text);
-            Assert.False(Find<StackPanel>(view, "FindIgnoreGroup").IsVisible);
+            var photosId = t.Records.First(r => r.Name == "Photos").Id;
+            Assert.Equal(new[] { "2025" }, view.FindIgnores(photosId).A);
+            Assert.Equal(new[] { "*.none" }, view.FindIgnores(photosId).FileB);
+            Assert.Equal("A: 2025 · B: *.none", FindIgnSummary());
+            Click(FindIgnBtn());
+            var single = await Dialog("Ignored folders and files for Find copies");
+            Assert.False(single.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "IgnPair").IsVisible); // no pair to choose
+            Click(DialogButton(single, "Close"));
+            await Until(() => DialogWindow.Open.Count == 0, "single dialog closed");
             fsb.SelectedItem = ((List<SourceOption>)fsb.ItemsSource!).First(x => x.Kind == "preset");
             Pump();
             Shot(win, "13f-find-group-ignores");
