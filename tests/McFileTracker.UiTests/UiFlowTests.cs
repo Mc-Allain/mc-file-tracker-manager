@@ -270,6 +270,34 @@ public class UiFlowTests
             t.IgnoredFolders.Remove(@"\Old"); // the restore steps below use Old\gone.txt
             store.SaveTargets();
 
+            // ---- right-click › Add file to ignored files (Compare): this file only; then a full path typed in Settings
+            Click(Find<ToggleButton>(view, "FSame")); // show unchanged files
+            rows = (List<ResultRow>)cmpGrid.ItemsSource!;
+            cmpGrid.SelectedItem = rows.First(r => r.Item.RelPath == "new.txt");
+            cmpGrid.ContextMenu!.Items.OfType<MenuItem>().First(m => m.Header as string == "Add file to ignored files…").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            var ignF = await Dialog("Add to ignored files");
+            Assert.Empty(ignF.GetVisualDescendants().OfType<ComboBox>()); // no folder levels for a file
+            Assert.True(ignF.GetVisualDescendants().OfType<RadioButton>().First(r => r.Name == "IgnByPath").IsChecked);
+            Shot(ignF, "10c-ignore-file-dialog");
+            Click(DialogButton(ignF, "Ignore"));
+            await Until(() => t.IgnoredFiles.Contains(@"\new.txt"), "ignored new.txt");
+            rows = (List<ResultRow>)cmpGrid.ItemsSource!;
+            Assert.DoesNotContain(rows, r => r.Item.RelPath == "new.txt");
+            Assert.Contains(rows, r => r.Item.RelPath == @"Docs\report.txt");
+            Find<TextBox>(view, "IgnoreFileBox").Text = Path.Combine(stage, "Docs", "report.txt"); // full path → from the download path
+            Click(view.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "Add" && b.Parent is Grid g && g.Children.Contains(Find<TextBox>(view, "IgnoreFileBox"))));
+            Assert.Contains(@"Docs\report.txt", t.IgnoredFiles);
+            Assert.DoesNotContain((List<ResultRow>)cmpGrid.ItemsSource!, r => r.Item.RelPath == @"Docs\report.txt");
+            Find<TextBox>(view, "IgnoreFileBox").Text = @"C:\Windows\win.ini"; // outside every compared folder
+            Click(view.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "Add" && b.Parent is Grid g && g.Children.Contains(Find<TextBox>(view, "IgnoreFileBox"))));
+            Assert.True(Find<Border>(view, "IgnoreFileErr").IsVisible);
+            Tab(view, "TabSettings");
+            Shot(win, "10d-settings-ignored-files");
+            Tab(view, "TabCompare");
+            t.IgnoredFiles.Clear(); // later steps use these files
+            store.SaveTargets();
+            Click(Find<ToggleButton>(view, "FSame")); // back off
+
             // ---- restore one file from the target into the download path
             Tab(view, "TabRestore");
             var tree = (List<TreeNode>)Find<TreeView>(view, "Tree").ItemsSource!;
@@ -432,6 +460,23 @@ public class UiFlowTests
             await Until(() => !view.IsBusy && view.FindView.Any(r => r.PathText == @"Docs\report.txt" && r.Item.Status != FindStatus.NotFound), "find again");
             frows = view.FindView;
 
+            // right-click › Ignore this file in A (this session's "Ignore files in A")
+            fGrid.SelectedItem = frows.First(r => r.PathText == "new.txt");
+            FMenu("Ignore this file in A…").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            var ifa = await Dialog("Ignore files in A");
+            Click(DialogButton(ifa, "Ignore"));
+            await Until(() => Find<TextBox>(view, "FindIgnFA").Text == @"\new.txt", "ignore file in A text");
+            Assert.DoesNotContain(view.FindView, r => r.PathText == "new.txt");
+            Shot(win, "12c2-find-ignore-file");
+            Click(Find<Button>(view, "FindBtn")); // the search itself skips it too
+            await Until(() => !view.IsBusy, "find with file ignore");
+            Assert.DoesNotContain(view.FindView, r => r.PathText == "new.txt");
+            Find<TextBox>(view, "FindIgnFA").Text = "";
+            Pump();
+            Click(Find<Button>(view, "FindBtn"));
+            await Until(() => !view.IsBusy && view.FindView.Any(r => r.PathText == "new.txt"), "find without file ignore");
+            frows = view.FindView;
+
             // ---- delete queue: add from Find copies (right-click), remove one, delete the rest after confirming
             var findGrid = Find<DataGrid>(view, "FindGrid");
             MenuItem FindMenu(string header) => findGrid.ContextMenu!.Items.OfType<MenuItem>().First(m => m.Header as string == header);
@@ -551,12 +596,19 @@ public class UiFlowTests
             Assert.Equal("Ignored folders… (0)", ignBtn.Content);
             Click(ignBtn);
             var igd = await Dialog("Ignored folders for Find copies");
-            Assert.Contains(igd.GetVisualDescendants().OfType<TextBlock>(), tb => tb.Text == "No ignored folders yet. Add one below.");
+            Assert.Contains(igd.GetVisualDescendants().OfType<TextBlock>(), tb => tb.Text == "Nothing ignored yet. Add a folder or file below.");
             igd.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "IgnPair").SelectedIndex =
                 t.Records.Where(r => t.Presets[0].RecordIds.Contains(r.Id)).ToList().FindIndex(r => r.Name == "Photos");
             igd.GetVisualDescendants().OfType<TextBox>().Single(x => x.Name == "IgnName").Text = "2025";
             Click(igd.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "IgnAdd"));
             Pump();
+            // a file too: Photos, B side, a name that matches nothing here
+            igd.GetVisualDescendants().OfType<RadioButton>().Single(r => r.Name == "IgnSideB").IsChecked = true;
+            igd.GetVisualDescendants().OfType<RadioButton>().Single(r => r.Name == "IgnKindFile").IsChecked = true;
+            igd.GetVisualDescendants().OfType<TextBox>().Single(x => x.Name == "IgnName").Text = "*.none";
+            Click(igd.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "IgnAdd"));
+            Pump();
+            Assert.Contains(igd.GetVisualDescendants().OfType<TextBlock>(), tb => tb.Text == "B (target side) · file");
             Shot(igd, "13g-ignore-dialog");
             // only the folder pair that has ignored folders is listed
             var listed = igd.GetVisualDescendants().OfType<TextBlock>().Where(x => x.Classes.Contains("h")).Select(x => x.Text).ToList();
@@ -564,7 +616,7 @@ public class UiFlowTests
             Assert.DoesNotContain("Docs", listed);
             Click(DialogButton(igd, "Close"));
             await Until(() => DialogWindow.Open.Count == 0, "ignore dialog closed");
-            Assert.Equal("Ignored folders… (1)", Find<StackPanel>(view, "FindIgnoreGroup").GetVisualDescendants().OfType<Button>().Single().Content);
+            Assert.Equal("Ignored folders… (2)", Find<StackPanel>(view, "FindIgnoreGroup").GetVisualDescendants().OfType<Button>().Single().Content);
             Click(Find<Button>(view, "FindBtn"));
             await Until(() => !view.IsBusy && view.FindView.Where(r => r.PairName == "Photos").All(r => !r.PathText.StartsWith("2025")), "group find with ignore");
             Assert.Contains(view.FindView, r => r.PairName == "Docs"); // the other pair isn't affected
@@ -576,6 +628,7 @@ public class UiFlowTests
             Pump();
             Assert.True(Find<TextBox>(view, "FindIgnA").IsVisible);
             Assert.Equal("2025", Find<TextBox>(view, "FindIgnA").Text);
+            Assert.Equal("*.none", Find<TextBox>(view, "FindIgnFB").Text);
             Assert.False(Find<StackPanel>(view, "FindIgnoreGroup").IsVisible);
             fsb.SelectedItem = ((List<SourceOption>)fsb.ItemsSource!).First(x => x.Kind == "preset");
             Pump();

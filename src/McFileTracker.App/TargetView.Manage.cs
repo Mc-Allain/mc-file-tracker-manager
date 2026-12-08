@@ -343,6 +343,25 @@ public partial class TargetView
             row.Children.Add(rm);
             IgnoreUserList.Children.Add(row);
         }
+        IgnoreFileList.Children.Clear();
+        if (_t.IgnoredFiles.Count == 0) IgnoreFileList.Children.Add(Ui.Text("None yet.", "muted", "small"));
+        foreach (var rule in _t.IgnoredFiles.ToList())
+        {
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+            row.Children.Add(Ui.Text(rule, "mono"));
+            var rm = Ui.Button("✕ Remove", "plain small danger", async (_, _) =>
+            {
+                bool ok = await Dialogs.Confirm(Win, "Stop ignoring?", $"\"{rule}\" will be included in comparisons again.", okText: "Remove rule");
+                if (!ok) return;
+                _t.IgnoredFiles.Remove(rule);
+                Store.SaveTargets();
+                LoadIgnores();
+                IgnoreChanged();
+            });
+            Grid.SetColumn(rm, 1);
+            row.Children.Add(rm);
+            IgnoreFileList.Children.Add(row);
+        }
         IgnoreDefaultList.Children.Clear();
         foreach (var d in IgnoreRules.DefaultsForDisplay)
             IgnoreDefaultList.Children.Add(Ui.Text("🔒 " + d, "mono", "muted"));
@@ -379,5 +398,80 @@ public partial class TargetView
         var name = Path.GetFileName(PathUtil.Normalize(p));
         if (string.IsNullOrEmpty(name)) { Win.ShowToast("Pick a folder, not a drive.", error: true); return; }
         AddIgnore(name);
+    }
+
+    void AddIgnoreFileClick(object? s, RoutedEventArgs e) => AddIgnoreFile(IgnoreFileBox.Text ?? "");
+
+    /// <summary>A file rule from the box: a name, a path from the compared folder, or a full path (turned into one).</summary>
+    void AddIgnoreFile(string raw)
+    {
+        string? err = null;
+        string rule;
+        string? from = null;
+        var typed = raw.Trim().Trim('"');
+        if (typed.Length > 2 && Path.IsPathFullyQualified(typed))
+        {
+            (var r, from) = RelFromFullPath(typed);
+            rule = r ?? "";
+            if (r == null) err = "That file isn't inside the download path, a folder pair's folder or the target, so there's no compared folder to count from. Use its name instead.";
+        }
+        else
+        {
+            rule = IgnoreRules.Clean(typed);
+            err = IgnoreRules.Validate(rule)?.Replace("folder", "file");
+        }
+        if (err == null && _t.IgnoredFiles.Contains(rule, PathUtil.Cmp)) err = "That's already in the list.";
+        if (err == null && IgnoreRules.DefaultFiles.Contains(rule, PathUtil.Cmp)) err = "That's already ignored (built in).";
+        IgnoreFileErr.IsVisible = err != null;
+        IgnoreFileErrText.Text = err ?? "";
+        if (err != null) return;
+        AddFileRules(new[] { rule });
+        IgnoreFileBox.Text = "";
+        if (from != null) Win.ShowToast($"Ignoring {rule} (counted from {from})");
+    }
+
+    /// <summary>Adds file rules to the target and filters the comparison again (no new scan). Returns the new ones.</summary>
+    List<string> AddFileRules(IEnumerable<string> rules)
+    {
+        var added = rules.Where(r => !_t.IgnoredFiles.Contains(r, PathUtil.Cmp)).Distinct(PathUtil.Cmp).ToList();
+        if (added.Count == 0) return added;
+        _t.IgnoredFiles.AddRange(added);
+        Store.SaveTargets();
+        LoadIgnores();
+        ApplyAddedIgnores();
+        return added;
+    }
+
+    async void BrowseIgnoreFileClick(object? s, RoutedEventArgs e)
+    {
+        var p = await Dialogs.PickFile(Win, "Pick a file to ignore", _t.DownloadPath);
+        if (p == null) return;
+        var (rel, from) = RelFromFullPath(p);
+        var name = Path.GetFileName(p);
+        var rule = await AskFileMatch(rel, from, name);
+        if (rule == null) return;
+        if (_t.IgnoredFiles.Contains(rule, PathUtil.Cmp)) { Win.ShowToast("Already ignored."); return; }
+        AddFileRules(new[] { rule });
+        Win.ShowToast($"Ignoring {rule}");
+    }
+
+    /// <summary>For a picked file: that file only (when it has a compared folder to count from) or every file with its name.</summary>
+    async Task<string?> AskFileMatch(string? rel, string? from, string name)
+    {
+        var d = new DialogWindow("Ignore a file", 600);
+        RadioButton? only = null;
+        if (rel != null)
+        {
+            only = new RadioButton { GroupName = "fmatch", IsChecked = true, Content = $"This file only:  {rel}   (from {from})" };
+            d.Body.Children.Add(only);
+        }
+        else d.Body.Children.Add(Ui.Warn("This file isn't inside the download path, a folder pair's folder or the target, so only its name can be used."));
+        var any = new RadioButton { GroupName = "fmatch", IsChecked = rel == null, Content = $"Every file named  {name}" };
+        d.Body.Children.Add(any);
+        string? result = null;
+        d.AddButton("Cancel", "ghost", () => d.Close(), isCancel: true);
+        d.AddButton("Ignore", "accent", () => { result = only?.IsChecked == true ? rel : name; d.Close(); }, isDefault: true);
+        await d.ShowDialog(Win);
+        return result;
     }
 }

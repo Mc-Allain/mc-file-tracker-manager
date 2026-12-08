@@ -106,6 +106,34 @@ public class CoreTests
     }
 
     [Fact]
+    public void Ignored_files_by_name_wildcard_and_this_file_only()
+    {
+        using var d = new TempDir();
+        d.File(@"src\notes.txt");
+        d.File(@"src\Projects\notes.txt");
+        d.File(@"src\Projects\a.tmp");
+        d.File(@"src\Projects\keep.txt");
+        d.File(@"src\Docs\plan.txt");
+        d.File(@"src\Docs\Sub\plan.txt");
+        d.File(@"dst\Docs\plan.txt", 999); // ignored on the backup side too
+        d.Dir("dst");
+        var s = new CompareSession { Name = "t", SourceRoot = d.P("src"), TargetRoot = d.P("dst") };
+        var rules = new IgnoreRules(null, new[] { "*.tmp", @"\notes.txt", @"Docs\plan.txt" });
+        var r = Comparer.Compare(s, new ScanOptions { Rules = rules }, new ScanOptions { Rules = rules });
+        var all = r.Items.SelectMany(i => i.Children.Count > 0 ? i.Children : new List<CompareItem> { i }).Select(i => i.RelPath).OrderBy(x => x).ToList();
+        // \notes.txt is only the top-level one; Docs\plan.txt only that one; *.tmp everywhere
+        Assert.Equal(new[] { @"Docs\Sub\plan.txt", @"Projects\keep.txt", @"Projects\notes.txt" }, all);
+        Assert.True(rules.IsUnderIgnored("notes.txt", false));
+        Assert.False(rules.IsUnderIgnored("notes.txt", true)); // a folder named notes.txt isn't a file rule
+        Assert.Equal(@"\notes.txt", IgnoreRules.PathRule("notes.txt"));
+
+        // reapplying a file rule without scanning again
+        var plain = Comparer.Compare(s, new ScanOptions(), new ScanOptions());
+        var again = Comparer.Reapply(plain, rules);
+        Assert.Equal(r.Items.Select(i => (i.RelPath, i.Status, i.FileCount)).OrderBy(x => x.RelPath), again.Items.Select(i => (i.RelPath, i.Status, i.FileCount)).OrderBy(x => x.RelPath));
+    }
+
+    [Fact]
     public void Top_level_path_rule_and_reapplying_rules_without_scanning_again()
     {
         using var d = new TempDir();

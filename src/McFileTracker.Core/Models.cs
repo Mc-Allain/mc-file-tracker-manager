@@ -21,6 +21,8 @@ public sealed class Target
     public string DownloadPath { get; set; } = "";
     /// <summary>Folders the user chose to ignore for this target (names, relative paths, wildcards * and ?).</summary>
     public List<string> IgnoredFolders { get; set; } = new();
+    /// <summary>The user's ignored files: a name (anywhere) or a path from the compared folder (that file only).</summary>
+    public List<string> IgnoredFiles { get; set; } = new();
     /// <summary>Old versions of videos larger than this (in MB) can be deleted instead of kept, after the user confirms.</summary>
     public double VideoLimitMb { get; set; } = 200;
     public List<Record> Records { get; set; } = new();

@@ -19,12 +19,13 @@ public partial class TargetView
         return Enumerable.Range(1, parts.Length).Select(i => string.Join('\\', parts, 0, i)).ToList();
     }
 
-    /// <summary>Asks which folder level of each row to ignore. Returns (key, rule) pairs, or null when cancelled.</summary>
-    async Task<List<(string Key, string Rule)>?> AskIgnoreFolders(string title, string intro, List<IgnoreChoice> choices, bool matchChoice)
+    /// <summary>Asks which folder level of each row to ignore (or, for files, which files). Returns (key, rule) pairs,
+    /// or null when cancelled.</summary>
+    async Task<List<(string Key, string Rule)>?> AskIgnoreFolders(string title, string intro, List<IgnoreChoice> choices, bool matchChoice, bool files = false)
     {
         var d = new DialogWindow(title, 640);
         d.Body.Children.Add(Ui.Text(intro, "muted"));
-        var picks = new List<(IgnoreChoice C, CheckBox? On, ComboBox Level)>();
+        var picks = new List<(IgnoreChoice C, CheckBox? On, ComboBox? Level)>();
         var list = new StackPanel { Spacing = 8 };
         foreach (var c in choices)
         {
@@ -39,10 +40,14 @@ public partial class TargetView
             }
             label.VerticalAlignment = VerticalAlignment.Center;
             row.Children.Add(label);
-            var level = new ComboBox { ItemsSource = c.Levels, SelectedIndex = c.Levels.Count - 1, MinWidth = 220, MaxWidth = 340 };
-            ToolTip.SetTip(level, "Which folder on this path to ignore");
-            Grid.SetColumn(level, 1);
-            row.Children.Add(level);
+            ComboBox? level = null;
+            if (!files)
+            {
+                level = new ComboBox { ItemsSource = c.Levels, SelectedIndex = c.Levels.Count - 1, MinWidth = 220, MaxWidth = 340 };
+                ToolTip.SetTip(level, "Which folder on this path to ignore");
+                Grid.SetColumn(level, 1);
+                row.Children.Add(level);
+            }
             list.Children.Add(row);
             picks.Add((c, on, level));
         }
@@ -53,9 +58,9 @@ public partial class TargetView
         {
             d.Body.Children.Add(Ui.Text("How it matches", "h"));
             var byPath = new RadioButton { GroupName = "ignmatch", IsChecked = true, Name = "IgnByPath",
-                Content = "This path only (from the compared folder)" };
+                Content = files ? "This file only (its path from the compared folder)" : "This path only (from the compared folder)" };
             byName = new RadioButton { GroupName = "ignmatch", Name = "IgnByName",
-                Content = "This name everywhere (every folder with that name)" };
+                Content = files ? "This name everywhere (every file with that name)" : "This name everywhere (every folder with that name)" };
             d.Body.Children.Add(new StackPanel { Spacing = 4, Children = { byPath, byName } });
         }
 
@@ -67,7 +72,8 @@ public partial class TargetView
             foreach (var (c, on, level) in picks)
             {
                 if (on != null && on.IsChecked != true) continue;
-                if (level.SelectedItem is not string folder) continue;
+                var folder = level == null ? c.Levels[^1] : level.SelectedItem as string;
+                if (folder == null) continue;
                 var rule = byName?.IsChecked == true ? PathUtil.NameOf(folder) : IgnoreRules.PathRule(folder);
                 if (!result.Any(r => r.Item1 == c.Key && PathUtil.Cmp.Equals(r.Item2, rule))) result.Add((c.Key, rule));
             }
@@ -138,10 +144,106 @@ public partial class TargetView
         UpdateButtons();
     }
 
+    /// <summary>A full path → the "this file only" rule, counted from the deepest compared folder it's in (download path,
+    /// a folder pair's PC or target folder, or the target). (null, null) when it's in none of them.</summary>
+    (string? Rule, string? From) RelFromFullPath(string full)
+    {
+        var bases = new List<(string Dir, string Name)>();
+        if (!string.IsNullOrEmpty(_t.DownloadPath)) bases.Add((_t.DownloadPath, "the download path"));
+        foreach (var r in _t.Records)
+        {
+            if (!string.IsNullOrEmpty(r.PcFolder)) bases.Add((r.PcFolder, $"folder pair \"{r.Name}\" on the PC"));
+            if (_root != null) bases.Add((r.TargetSubPath.Length == 0 ? _root : Path.Combine(_root, r.TargetSubPath), $"folder pair \"{r.Name}\" in the target"));
+        }
+        if (_root != null) bases.Add((_root, "the target"));
+        var f = PathUtil.Normalize(full);
+        var hit = bases.Where(b => PathUtil.IsSameOrInside(f, b.Dir) && !PathUtil.Cmp.Equals(f, PathUtil.Normalize(b.Dir)))
+            .OrderByDescending(b => PathUtil.Normalize(b.Dir).Length).FirstOrDefault();
+        if (hit.Dir == null) return (null, null);
+        return (IgnoreRules.PathRule(Path.GetRelativePath(PathUtil.Normalize(hit.Dir), f)), hit.Name);
+    }
+
+    // ---------- Compare: the target's own Ignored files ----------
+
+    async void CtxIgnoreFile(object? s, RoutedEventArgs e)
+    {
+        if (_busy) return;
+        var rows = ResultsGrid.SelectedItems.OfType<ResultRow>().Where(r => !r.Item.IsFolder).ToList();
+        var choices = new List<IgnoreChoice>();
+        foreach (var r in rows)
+            if (!choices.Any(c => PathUtil.Cmp.Equals(c.Levels[0], r.Item.RelPath)))
+                choices.Add(new IgnoreChoice((_results.Count > 1 ? r.RecordName + ": " : "") + r.Item.RelPath, new List<string> { r.Item.RelPath }, true));
+        if (choices.Count == 0)
+        {
+            Win.ShowToast(ResultsGrid.SelectedItems.Count == 0 ? "Select a file first." : "Select a file row (for a folder, use Add to ignored folders).", error: true);
+            return;
+        }
+        var picked = await AskIgnoreFolders("Add to ignored files",
+            "Left out on both sides when comparing, backing up and restoring with this target (Settings › Ignored folders and files). Nothing is deleted.",
+            choices, matchChoice: true, files: true);
+        if (picked == null || picked.Count == 0) return;
+        int before = _rows.Sum(r => r.Item.FileCount);
+        var added = AddFileRules(picked.Select(p => p.Rule));
+        if (added.Count == 0) { Win.ShowToast("Already ignored."); return; }
+        int hidden = before - _rows.Sum(r => r.Item.FileCount);
+        Win.ShowToast($"Ignoring {string.Join(", ", added)}" + (hidden > 0 ? $" · {Ui.N(hidden, "file", "files")} left out" : ""));
+    }
+
     // ---------- Find copies: this session's Ignore in A / Ignore in B ----------
 
     void FindCtxIgnoreA(object? s, RoutedEventArgs e) => _ = FindIgnore(sideA: true);
     void FindCtxIgnoreB(object? s, RoutedEventArgs e) => _ = FindIgnore(sideA: false);
+    void FindCtxIgnoreFileA(object? s, RoutedEventArgs e) => _ = FindIgnoreFile(sideA: true);
+    void FindCtxIgnoreFileB(object? s, RoutedEventArgs e) => _ = FindIgnoreFile(sideA: false);
+
+    async Task FindIgnoreFile(bool sideA)
+    {
+        if (_busy) return;
+        var rows = FindGrid.SelectedItems.OfType<FindRow>().ToList();
+        var choices = new List<IgnoreChoice>();
+        foreach (var r in rows)
+        {
+            var who = _findGrouped ? r.PairName + ": " : "";
+            var paths = sideA ? new List<string> { r.Item.Query.RelPath } : r.Item.Locations;
+            bool first = true;
+            foreach (var path in paths)
+            {
+                if (!choices.Any(c => c.Key == r.IgnoreKey && PathUtil.Cmp.Equals(c.Levels[0], path)))
+                    choices.Add(new IgnoreChoice(who + path, new List<string> { path }, first, r.IgnoreKey));
+                first = false;
+            }
+        }
+        if (choices.Count == 0)
+        {
+            Win.ShowToast(rows.Count == 0 ? "Select a row first." : "No copy was found for the selected rows.", error: true);
+            return;
+        }
+        var picked = await AskIgnoreFolders(sideA ? "Ignore files in A" : "Ignore files in B",
+            (sideA ? "Left out of Path A" : "Left out of Path B")
+            + " in the next searches with " + (_findGrouped ? "each row's folder pair" : FindSource.Kind == "custom" ? "Custom" : "this folder pair")
+            + ". Only until the app is closed; the target's ignored files don't change.",
+            choices, matchChoice: true, files: true);
+        if (picked == null || picked.Count == 0) return;
+        foreach (var (key, rule) in picked)
+        {
+            var cur = IgnoreList(key, sideA, files: true);
+            if (!cur.Contains(rule, PathUtil.Cmp)) { cur.Add(rule); SetIgnoreList(key, sideA, cur, files: true); }
+        }
+        ShowIgnoreBoxes(FindSource);
+        var names = string.Join(", ", picked.Select(p => p.Rule).Distinct());
+        if (sideA)
+        {
+            int before = _findRows.Count;
+            _findRows = _findRows.Where(r =>
+            {
+                var mine = picked.Where(p => p.Key == r.IgnoreKey).Select(p => p.Rule).ToList();
+                return mine.Count == 0 || !new IgnoreRules(null, mine).IsUnderIgnored(r.Item.Query.RelPath, false);
+            }).ToList();
+            RebuildFind();
+            Win.ShowToast($"Ignoring files in A: {names} · {Ui.N(before - _findRows.Count, "file", "files")} left out");
+        }
+        else Win.ShowToast($"Ignoring files in B: {names}. Search again to update the results (those copies no longer count).");
+    }
 
     async Task FindIgnore(bool sideA)
     {

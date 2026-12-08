@@ -20,7 +20,7 @@ public partial class TargetView
     bool _refreshingSources;
 
     long VideoLimitBytes => (long)(_t.VideoLimitMb * 1024 * 1024);
-    IgnoreRules Rules => new(_t.IgnoredFolders);
+    IgnoreRules Rules => new(_t.IgnoredFolders, _t.IgnoredFiles);
 
     void InitCompare()
     {

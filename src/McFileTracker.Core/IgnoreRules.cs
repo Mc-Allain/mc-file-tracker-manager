@@ -29,8 +29,12 @@ public sealed class IgnoreRules
     readonly List<Regex> _nameRules = new();
     readonly List<Regex> _pathRules = new();
     readonly List<Regex> _fileRules = new();
+    readonly List<Regex> _filePathRules = new();
 
-    public IgnoreRules(IEnumerable<string>? userFolders = null)
+    /// <param name="userFolders">the user's folder rules</param>
+    /// <param name="userFiles">the user's file rules: a name (notes.txt, *.tmp) matches anywhere; a path
+    /// (Projects\notes.txt, or \notes.txt for the top level) is that one file from the compared folder</param>
+    public IgnoreRules(IEnumerable<string>? userFolders = null, IEnumerable<string>? userFiles = null)
     {
         foreach (var f in DefaultFolders) _nameRules.Add(Glob(f));
         foreach (var f in DefaultFiles) _fileRules.Add(Glob(f));
@@ -40,6 +44,13 @@ public sealed class IgnoreRules
             if (r.Length == 0) continue;
             if (r[0] == '\\') _pathRules.Add(Glob(r[1..]));
             else (r.Contains('\\') ? _pathRules : _nameRules).Add(Glob(r));
+        }
+        foreach (var raw in userFiles ?? Array.Empty<string>())
+        {
+            var r = Clean(raw);
+            if (r.Length == 0) continue;
+            if (r[0] == '\\') _filePathRules.Add(Glob(r[1..]));
+            else (r.Contains('\\') ? _filePathRules : _fileRules).Add(Glob(r));
         }
     }
 
@@ -55,21 +66,23 @@ public sealed class IgnoreRules
         return anchored && !r.Contains('\\') ? "\\" + r : r;
     }
 
-    /// <summary>The rule that ignores exactly this folder (path relative to the compared folder).</summary>
+    /// <summary>The rule that ignores exactly this folder or file (path relative to the compared folder).</summary>
     public static string PathRule(string relFolder)
     {
         var r = PathUtil.CleanRel(relFolder);
         return r.Contains('\\') ? r : "\\" + r;
     }
 
-    /// <summary>True when a file or folder at this relative path is left out because one of its folders is ignored.</summary>
+    /// <summary>True when a file or folder at this relative path is left out: one of its folders is ignored, or
+    /// (for a file) the file itself.</summary>
     public bool IsUnderIgnored(string relPath, bool isFolder)
     {
-        var parts = PathUtil.CleanRel(relPath).Split('\\', StringSplitOptions.RemoveEmptyEntries);
+        var clean = PathUtil.CleanRel(relPath);
+        var parts = clean.Split('\\', StringSplitOptions.RemoveEmptyEntries);
         int folders = isFolder ? parts.Length : parts.Length - 1;
         for (int i = 1; i <= folders; i++)
             if (IgnoreFolder(string.Join('\\', parts, 0, i))) return true;
-        return false;
+        return !isFolder && parts.Length > 0 && IgnoreFile(parts[^1], clean);
     }
 
     static Regex Glob(string pattern) =>
@@ -84,9 +97,12 @@ public sealed class IgnoreRules
         return false;
     }
 
-    public bool IgnoreFile(string name)
+    /// <param name="name">the file's name</param>
+    /// <param name="relPath">its path relative to the compared root, for "this file only" rules</param>
+    public bool IgnoreFile(string name, string? relPath = null)
     {
         foreach (var r in _fileRules) if (r.IsMatch(name)) return true;
+        if (relPath != null) foreach (var r in _filePathRules) if (r.IsMatch(relPath)) return true;
         return false;
     }
 

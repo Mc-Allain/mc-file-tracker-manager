@@ -94,7 +94,7 @@ public static class Scanner
                 }
                 else
                 {
-                    if (opt.Rules.IgnoreFile(e.Name)) continue;
+                    if (opt.Rules.IgnoreFile(e.Name, childRel)) continue;
                     if ((e.Attributes & (RecallOnDataAccess | RecallOnOpen | FileAttributes.Offline)) != 0) { result.SkippedOnlineOnly++; continue; }
                     if ((e.Attributes & FileAttributes.ReparsePoint) != 0 && IsLink(e, Path.Combine(abs, e.Name))) { result.SkippedLinks++; continue; }
                     result.Files[childRel] = new FileEntry(childRel, e.Length, e.LastWriteUtc);

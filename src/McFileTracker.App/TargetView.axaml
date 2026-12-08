@@ -136,6 +136,7 @@
                   <MenuItem Header="Collapse all folders" Click="CtxCollapseAll"/>
                   <Separator/>
                   <MenuItem Header="Add to ignored folders…" Click="CtxIgnore" x:Name="CtxIgn"/>
+                  <MenuItem Header="Add file to ignored files…" Click="CtxIgnoreFile" x:Name="CtxIgnFile"/>
                   <Separator/>
                   <MenuItem Header="Add PC file to delete queue" Click="CtxQueuePc" x:Name="CtxQPc" Foreground="{DynamicResource Danger}"/>
                   <MenuItem Header="Add backup copy to delete queue" Click="CtxQueueBackup" x:Name="CtxQBk" Foreground="{DynamicResource Danger}"/>
@@ -215,7 +216,7 @@
             <StackPanel Spacing="8">
               <TextBlock Classes="muted small" TextWrapping="Wrap"
                          Text="Checks every file in Path A against Path B and all its subfolders, to find files already backed up somewhere else, and the ones that aren't backed up anywhere. Only reads; nothing is copied or changed."/>
-              <Grid ColumnDefinitions="140,*,Auto" RowDefinitions="Auto,Auto,Auto,Auto,Auto" ColumnSpacing="8" RowSpacing="6">
+              <Grid ColumnDefinitions="140,*,Auto" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="8" RowSpacing="6">
                 <TextBlock Text="Search with" VerticalAlignment="Center" Classes="muted"/>
                 <ComboBox Grid.Column="1" x:Name="FindSourceBox" HorizontalAlignment="Stretch" MaxWidth="560" SelectionChanged="FindSourceChanged"/>
                 <TextBlock Grid.Row="1" Text="Path A (on the PC)" VerticalAlignment="Center" Classes="muted"/>
@@ -230,10 +231,16 @@
                 <TextBlock Grid.Row="4" x:Name="FindIgnBLabel" Text="Ignore in B" VerticalAlignment="Center" Classes="muted"/>
                 <TextBox Grid.Row="4" Grid.Column="1" x:Name="FindIgnB" Classes="mono" Watermark="Subfolders of Path B to skip, separated by ;  e.g.  _old backups; Archive\2019"/>
                 <Button Grid.Row="4" Grid.Column="2" x:Name="FindIgnBBtn" Classes="ghost" Content="Add…" Click="FindIgnAddB" ToolTip.Tip="Pick a folder inside Path B to skip"/>
+                <TextBlock Grid.Row="5" x:Name="FindIgnFALabel" Text="Ignore files in A" VerticalAlignment="Center" Classes="muted"/>
+                <TextBox Grid.Row="5" Grid.Column="1" x:Name="FindIgnFA" Classes="mono" Watermark="Files of Path A to skip, separated by ;  e.g.  *.tmp; Projects\notes.txt"/>
+                <Button Grid.Row="5" Grid.Column="2" x:Name="FindIgnFABtn" Classes="ghost" Content="Add…" Click="FindIgnAddFA" ToolTip.Tip="Pick a file inside Path A to skip (that file only)"/>
+                <TextBlock Grid.Row="6" x:Name="FindIgnFBLabel" Text="Ignore files in B" VerticalAlignment="Center" Classes="muted"/>
+                <TextBox Grid.Row="6" Grid.Column="1" x:Name="FindIgnFB" Classes="mono" Watermark="Files of Path B to skip, separated by ;  e.g.  Thumbs (1).db; \readme.txt"/>
+                <Button Grid.Row="6" Grid.Column="2" x:Name="FindIgnFBBtn" Classes="ghost" Content="Add…" Click="FindIgnAddFB" ToolTip.Tip="Pick a file inside Path B to skip (that file only)"/>
               </Grid>
               <StackPanel x:Name="FindIgnoreGroup" Spacing="8" IsVisible="False"/>
               <TextBlock Classes="muted small" TextWrapping="Wrap"
-                         Text="Ignore lists: a name (Temp) skips that folder at any depth; a path with \ (Projects\old) counts from Path A or B; * and ? are wildcards. Each folder pair keeps its own lists until the app closes. The folders you added in the target's Settings › Ignored folders aren't used here; the built-in ones are."/>
+                         Text="Ignore lists: a name (Temp, notes.txt) skips every folder or file with that name; a path with \ (Projects\old, \notes.txt) is that one, counted from Path A or B; * and ? are wildcards. Each folder pair keeps its own lists until the app closes. The folders you added in the target's Settings › Ignored folders aren't used here; the built-in ones are."/>
               <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
                 <CheckBox x:Name="FindContent" Content="Also find renamed copies (compare contents: slower, reads files with matching sizes)"/>
                 <Button Grid.Column="1" Classes="ghost" Content="Export CSV" Click="FindExportClick"/>
@@ -264,6 +271,8 @@
                   <Separator/>
                   <MenuItem Header="Ignore this folder in A…" Click="FindCtxIgnoreA" x:Name="FindIgnAMenu"/>
                   <MenuItem Header="Ignore found copy's folder in B…" Click="FindCtxIgnoreB" x:Name="FindIgnBMenu"/>
+                  <MenuItem Header="Ignore this file in A…" Click="FindCtxIgnoreFileA" x:Name="FindIgnFAMenu"/>
+                  <MenuItem Header="Ignore found copy in B…" Click="FindCtxIgnoreFileB" x:Name="FindIgnFBMenu"/>
                   <Separator/>
                   <MenuItem Header="Add PC file to delete queue" Click="FindQueuePc" x:Name="FindQPc" Foreground="{DynamicResource Danger}"/>
                   <MenuItem Header="Add backup copy to delete queue" Click="FindQueueBackup" x:Name="FindQBk" Foreground="{DynamicResource Danger}"/>
@@ -544,7 +553,7 @@
             </Border>
             <Border Classes="card" Padding="14">
               <StackPanel Spacing="8">
-                <TextBlock Classes="h" Text="Ignored folders"/>
+                <TextBlock Classes="h" Text="Ignored folders and files"/>
                 <TextBlock Classes="muted" TextWrapping="Wrap"
                            Text="Left out on both sides when comparing, backing up and restoring with this target. A name (e.g. node_modules) matches that folder anywhere; a path with \ (e.g. Projects\old) matches from the compared folder; a leading \ (e.g. \Old) means only that folder right inside the compared folder. * and ? work as wildcards. Tip: right-click a row in the Compare results › Add to ignored folders."/>
                 <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
@@ -553,8 +562,19 @@
                   <Button Grid.Column="2" Classes="ghost" Content="Browse…" Click="BrowseIgnoreClick" ToolTip.Tip="Pick a folder; its name is added"/>
                 </Grid>
                 <Border x:Name="IgnoreErr" Classes="errbox" IsVisible="False"><TextBlock x:Name="IgnoreErrText"/></Border>
-                <TextBlock Classes="muted small" Text="Yours"/>
+                <TextBlock Classes="muted small" Text="Your folders"/>
                 <StackPanel x:Name="IgnoreUserList" Spacing="4"/>
+                <TextBlock Classes="h" Text="Files" Margin="0,10,0,0"/>
+                <TextBlock Classes="muted" TextWrapping="Wrap"
+                           Text="A name (e.g. notes.txt or *.tmp) matches every file with that name; a path (e.g. Projects\notes.txt, or \notes.txt right inside the compared folder) is that one file, counted from the compared folder. A full path (C:\…) is turned into that, from the download path, a folder pair's folder or the target. Tip: right-click a file in the Compare results › Add file to ignored files."/>
+                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                  <TextBox x:Name="IgnoreFileBox" Watermark="File name or path, e.g. *.tmp or Projects\notes.txt"/>
+                  <Button Grid.Column="1" Classes="accent" Content="Add" Click="AddIgnoreFileClick"/>
+                  <Button Grid.Column="2" Classes="ghost" Content="Browse file…" Click="BrowseIgnoreFileClick" ToolTip.Tip="Pick a file: that file only, or every file with its name"/>
+                </Grid>
+                <Border x:Name="IgnoreFileErr" Classes="errbox" IsVisible="False"><TextBlock x:Name="IgnoreFileErrText"/></Border>
+                <TextBlock Classes="muted small" Text="Your files"/>
+                <StackPanel x:Name="IgnoreFileList" Spacing="4"/>
                 <TextBlock Classes="muted small" Text="Built in (always ignored)" Margin="0,6,0,0"/>
                 <StackPanel x:Name="IgnoreDefaultList" Spacing="2"/>
               </StackPanel>

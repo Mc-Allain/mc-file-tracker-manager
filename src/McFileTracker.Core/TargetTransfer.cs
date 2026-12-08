@@ -56,6 +56,7 @@ public static class TargetTransfer
             t.Records ??= new();
             t.Presets ??= new();
             t.IgnoredFolders ??= new();
+            t.IgnoredFiles ??= new();
             if (t.VideoLimitMb < 1) t.VideoLimitMb = 200;
             if (string.IsNullOrWhiteSpace(t.Label)) t.Label = "Imported target";
         }
@@ -93,6 +94,7 @@ public static class TargetTransfer
         existing.Kind = t.Kind;
         existing.DownloadPath = t.DownloadPath;
         existing.IgnoredFolders = t.IgnoredFolders;
+        existing.IgnoredFiles = t.IgnoredFiles;
         existing.VideoLimitMb = t.VideoLimitMb;
         existing.Records = t.Records;
         existing.Presets = t.Presets;

@@ -176,4 +176,13 @@ public static class Dialogs
         var res = await owner.StorageProvider.OpenFolderPickerAsync(opts);
         return res.Count > 0 ? Ui.LocalPath(res[0]) : null;
     }
+
+    public static async Task<string?> PickFile(Window owner, string title, string? start = null)
+    {
+        var opts = new FilePickerOpenOptions { Title = title, AllowMultiple = false };
+        if (!string.IsNullOrEmpty(start) && Directory.Exists(start))
+            opts.SuggestedStartLocation = await owner.StorageProvider.TryGetFolderFromPathAsync(start);
+        var res = await owner.StorageProvider.OpenFilePickerAsync(opts);
+        return res.Count > 0 ? Ui.LocalPath(res[0]) : null;
+    }
 }

@@ -14,6 +14,7 @@ public class TransferTests
         var a = TargetLocator.Create(d.P("target-a"), "A", TargetKind.Folder, Array.Empty<Target>(), out _)!;
         a.DownloadPath = d.P("pc");
         a.IgnoredFolders.Add("node_modules");
+        a.IgnoredFiles.Add("*.tmp");
         a.VideoLimitMb = 300;
         var rec = new McFileTracker.Core.Record { Name = "Photos", PcFolder = d.P("pc"), TargetSubPath = "Photos" };
         a.Records.Add(rec);
@@ -28,6 +29,7 @@ public class TransferTests
         Assert.Equal("A", t.Label);
         Assert.Equal(300, t.VideoLimitMb);
         Assert.Equal(new[] { "node_modules" }, t.IgnoredFolders);
+        Assert.Equal(new[] { "*.tmp" }, t.IgnoredFiles);
         Assert.Equal(2, t.Records.Count);
         Assert.Equal(rec.Id, Assert.Single(t.Presets).RecordIds.Single());
         Assert.Equal(new[] { $"Folder pair \"Gone\": {d.P("no-such-folder")}" }, TargetTransfer.MissingPcFolders(t));

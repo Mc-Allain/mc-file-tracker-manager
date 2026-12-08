@@ -56,7 +56,7 @@ public partial class TargetView
             }
             foreach (var f in dir.EnumerateFiles("*", opts).OrderBy(f => f.Name, StringComparer.CurrentCultureIgnoreCase))
             {
-                if (rules.IgnoreFile(f.Name)) continue;
+                if (rules.IgnoreFile(f.Name, PathUtil.JoinRel(rel, f.Name))) continue;
                 list.Add(new TreeNode(f.Name, PathUtil.JoinRel(rel, f.Name), false, f.Length, parent, QueueRestoreSelection));
             }
         }
