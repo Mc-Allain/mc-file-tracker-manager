@@ -29,6 +29,8 @@ A Windows desktop app for backing up files from your PC to an external drive. It
   - **Folder pairs** tab, with two sub-tabs:
     - **Folder pairs:** a PC folder ↔ a folder in the target.
     - **Pair groups:** named sets of folder pairs compared and backed up together.
+  - **Right-click › Add to ignored folders…** (Compare results): pick which folder on the row's path to ignore (the deepest is chosen) and how it matches: **this path only** (default, saved as e.g. `\Old` or `Projects\old`) or **this name everywhere**. It goes into the target's Ignored folders; the rows disappear at once, without comparing again. In the Ignored folders list, a leading `\` means only that folder right inside the compared folder.
+  - **Right-click › Ignore this folder in A… / Ignore found copy's folder in B…** (Find copies results): adds the folder to that folder pair's Ignore in A / B for this session. Rows from an A folder disappear at once; for B, search again to update the results.
   - **Restore:** tick files or folders in the backup. Only those are copied, each with just the folders leading to it.
   - **Go to a folder** (Restore tab): type a path inside the target (e.g. `Projects\Client\2024`, `/` works too, or a full path on this target) and press Enter or **Go**. The tree opens down to it and selects it, without ticking it. Clicking a folder or file in the tree shows its path in the box.
   - **Create folders only** (Restore tab): builds just the folder path from the target root down to each ticked folder (for a ticked file, down to its folder) in the download path. No files are copied, folders inside the ticked one aren't created, and existing folders are left as they are.

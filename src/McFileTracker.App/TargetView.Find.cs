@@ -15,6 +15,8 @@ public sealed class FindRow
     public string BRoot { get; init; } = "";
     /// <summary>The folder pair it came from (pair groups only).</summary>
     public string PairName { get; init; } = "";
+    /// <summary>Whose Ignore in A/B lists this row's search used (Custom or its folder pair).</summary>
+    public string IgnoreKey { get; init; } = "";
     /// <summary>Section header for pair groups: the folder pair's name and its counts.</summary>
     public string Group { get; set; } = "";
     public string StatusText => Item.Status switch
@@ -126,7 +128,7 @@ public partial class TargetView
             var r = raw.Trim();
             if (r.Length == 0) continue;
             if (IgnoreRules.Validate(r) is string e) { error = $"\"{r}\": {e}"; return null; }
-            list.Add(PathUtil.CleanRel(r));
+            list.Add(IgnoreRules.Clean(r));
         }
         return list;
     }
@@ -372,7 +374,7 @@ public partial class TargetView
     }
 
     /// <summary>One search: a PC folder (A) against a folder in the target (B, with all its subfolders).</summary>
-    sealed record FindJob(string Name, string A, string BRel, string IgnA, string IgnB);
+    sealed record FindJob(string Name, string A, string BRel, string IgnA, string IgnB, string Key);
 
     async void FindClick(object? s, RoutedEventArgs? e) => await RunFind();
 
@@ -391,11 +393,11 @@ public partial class TargetView
         if (o.Kind == "custom")
         {
             var ci = GetIgnores(IgnoreKey(null));
-            jobs.Add(new FindJob("", (FindA.Text ?? "").Trim(), PathUtil.CleanRel(FindB.Text ?? ""), ci.A, ci.B));
+            jobs.Add(new FindJob("", (FindA.Text ?? "").Trim(), PathUtil.CleanRel(FindB.Text ?? ""), ci.A, ci.B, IgnoreKey(null)));
         }
         else
         {
-            foreach (var r in FindRecords(o)) { var ri = GetIgnores(IgnoreKey(r.Id)); jobs.Add(new FindJob(r.Name, r.PcFolder, PathUtil.CleanRel(r.TargetSubPath), ri.A, ri.B)); }
+            foreach (var r in FindRecords(o)) { var ri = GetIgnores(IgnoreKey(r.Id)); jobs.Add(new FindJob(r.Name, r.PcFolder, PathUtil.CleanRel(r.TargetSubPath), ri.A, ri.B, IgnoreKey(r.Id))); }
             if (jobs.Count == 0) { await Dialogs.Message(Win, "Nothing to search", o.Kind == "preset" ? "This pair group has no folder pairs." : "This folder pair no longer exists.", error: true); return; }
         }
         foreach (var j in jobs)
@@ -443,7 +445,7 @@ public partial class TargetView
         _findRows = results.SelectMany(r =>
         {
             var header = $"{r.Job.Name}   —   {Counts(r.Found)}" + (Directory.Exists(r.B) ? "" : "   (its folder isn't in the target yet)");
-            return r.Found.Select(f => new FindRow { Item = f, BRoot = r.B, PairName = r.Job.Name, Group = header });
+            return r.Found.Select(f => new FindRow { Item = f, BRoot = r.B, PairName = r.Job.Name, Group = header, IgnoreKey = r.Job.Key });
         }).ToList();
         RebuildFind();
         var all = results.SelectMany(r => r.Found).ToList();

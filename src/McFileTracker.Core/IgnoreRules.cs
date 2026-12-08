@@ -4,7 +4,8 @@ namespace McFileTracker.Core;
 
 /// <summary>Which folders and files a scan leaves out. The built-in rules can't be removed; the user's folder rules
 /// are per target. A rule without a backslash matches a folder with that name anywhere; with a backslash it matches
-/// a path from the compared root. Both may use * and ?.</summary>
+/// a path from the compared root; a leading backslash (\Old) means that folder right inside the compared root only.
+/// All may use * and ?.</summary>
 public sealed class IgnoreRules
 {
     /// <summary>Folder names the app writes into a target root (versions and logs).</summary>
@@ -35,10 +36,40 @@ public sealed class IgnoreRules
         foreach (var f in DefaultFiles) _fileRules.Add(Glob(f));
         foreach (var raw in userFolders ?? Array.Empty<string>())
         {
-            var r = PathUtil.CleanRel(raw.Trim());
+            var r = Clean(raw);
             if (r.Length == 0) continue;
-            (r.Contains('\\') ? _pathRules : _nameRules).Add(Glob(r));
+            if (r[0] == '\\') _pathRules.Add(Glob(r[1..]));
+            else (r.Contains('\\') ? _pathRules : _nameRules).Add(Glob(r));
         }
+    }
+
+    /// <summary>A rule as typed → as stored: / becomes \, no trailing \, and a leading \ is kept on a single name
+    /// (\Old is only "Old" right inside the compared folder, not every folder called Old).</summary>
+    public static string Clean(string? raw)
+    {
+        var r = (raw ?? "").Trim().Replace('/', '\\');
+        bool anchored = r.StartsWith('\\');
+        r = r.Trim('\\');
+        if (r.Length == 0) return "";
+        // a path with a backslash inside already counts from the compared folder
+        return anchored && !r.Contains('\\') ? "\\" + r : r;
+    }
+
+    /// <summary>The rule that ignores exactly this folder (path relative to the compared folder).</summary>
+    public static string PathRule(string relFolder)
+    {
+        var r = PathUtil.CleanRel(relFolder);
+        return r.Contains('\\') ? r : "\\" + r;
+    }
+
+    /// <summary>True when a file or folder at this relative path is left out because one of its folders is ignored.</summary>
+    public bool IsUnderIgnored(string relPath, bool isFolder)
+    {
+        var parts = PathUtil.CleanRel(relPath).Split('\\', StringSplitOptions.RemoveEmptyEntries);
+        int folders = isFolder ? parts.Length : parts.Length - 1;
+        for (int i = 1; i <= folders; i++)
+            if (IgnoreFolder(string.Join('\\', parts, 0, i))) return true;
+        return false;
     }
 
     static Regex Glob(string pattern) =>
@@ -62,7 +93,7 @@ public sealed class IgnoreRules
     /// <summary>Checks a user rule before it's added: returns an error message, or null when it's fine.</summary>
     public static string? Validate(string rule)
     {
-        var r = PathUtil.CleanRel(rule.Trim());
+        var r = Clean(rule);
         if (r.Length == 0) return "Enter a folder name or path.";
         if (r.Contains(':')) return "Use a folder name (e.g. node_modules) or a path inside the compared folders (e.g. Projects\\old), not a full path with a drive letter.";
         if (r.IndexOfAny(new[] { '<', '>', '"', '|' }) >= 0) return "The rule contains characters that can't be in a folder name.";

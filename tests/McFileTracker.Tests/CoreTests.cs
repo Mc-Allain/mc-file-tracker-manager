@@ -106,6 +106,39 @@ public class CoreTests
     }
 
     [Fact]
+    public void Top_level_path_rule_and_reapplying_rules_without_scanning_again()
+    {
+        using var d = new TempDir();
+        d.File(@"src\Old\a.txt");
+        d.File(@"src\Keep\Old\b.txt"); // another "Old", deeper: not the top-level one
+        d.File(@"src\Photos\2025\raw\c.jpg");
+        d.File(@"src\Photos\2025\d.jpg");
+        d.File(@"dst\Old\gone.txt");
+        d.File(@"dst\Keep\x.txt");
+        var r = Compare(d);
+
+        Assert.Equal(@"\Old", IgnoreRules.PathRule("Old"));
+        Assert.Equal(@"Photos\2025", IgnoreRules.PathRule(@"Photos\2025\"));
+        Assert.Equal(@"\Old", IgnoreRules.Clean(" /Old/ "));
+        Assert.Equal(@"Photos\2025", IgnoreRules.Clean(@"\Photos\2025"));
+        Assert.Null(IgnoreRules.Validate(@"\Old"));
+
+        var rules = new IgnoreRules(new[] { @"\Old", @"Photos\2025\raw" });
+        Assert.True(rules.IsUnderIgnored(@"Old\a.txt", false));
+        Assert.False(rules.IsUnderIgnored(@"Keep\Old\b.txt", false));
+        Assert.False(rules.IsUnderIgnored("Old", false)); // a file called Old isn't a folder
+        Assert.True(rules.IsUnderIgnored("Old", true));
+
+        var again = Comparer.Reapply(r, rules);
+        var paths = again.Items.SelectMany(i => i.Children.Count > 0 ? i.Children : new List<CompareItem> { i }).Select(i => i.RelPath).OrderBy(x => x).ToList();
+        Assert.Equal(new[] { @"Keep\Old\b.txt", @"Keep\x.txt", @"Photos\2025\d.jpg" }, paths);
+        // the new-folder group is rebuilt with the right count; the scan itself matches a fresh compare
+        Assert.Equal(1, again.Items.Single(i => i.RelPath == "Photos").FileCount);
+        var fresh = Compare(d, ignore: new[] { @"\Old", @"Photos\2025\raw" });
+        Assert.Equal(fresh.Items.Select(i => (i.RelPath, i.Status, i.FileCount)).OrderBy(x => x.RelPath), again.Items.Select(i => (i.RelPath, i.Status, i.FileCount)).OrderBy(x => x.RelPath));
+    }
+
+    [Fact]
     public void Fat_daylight_saving_hour_shift_counts_as_unchanged()
     {
         Assert.True(Comparer.SameTime(T0, T0.AddSeconds(2), fat: false));

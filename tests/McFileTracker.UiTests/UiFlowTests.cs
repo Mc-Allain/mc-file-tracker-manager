@@ -251,6 +251,25 @@ public class UiFlowTests
             rows = (List<ResultRow>)Find<DataGrid>(view, "ResultsGrid").ItemsSource!;
             Assert.DoesNotContain(rows, r => r.CanCheck);
 
+            // ---- right-click › Add to ignored folders (Compare): "Old" only at the top, no new scan, settings list updated
+            Find<ToggleButton>(view, "FGone").IsChecked = false; Click(Find<ToggleButton>(view, "FGone")); // on
+            var cmpGrid = Find<DataGrid>(view, "ResultsGrid");
+            rows = (List<ResultRow>)cmpGrid.ItemsSource!;
+            Assert.Contains(rows, r => r.Item.RelPath == "Old");
+            cmpGrid.SelectedItem = rows.First(r => r.Item.RelPath == "Old");
+            cmpGrid.ContextMenu!.Items.OfType<MenuItem>().First(m => m.Header as string == "Add to ignored folders…").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            var ign = await Dialog("Add to ignored folders");
+            Assert.True(ign.GetVisualDescendants().OfType<RadioButton>().First(r => r.Name == "IgnByPath").IsChecked);
+            Shot(ign, "10b-ignore-dialog");
+            Click(DialogButton(ign, "Ignore"));
+            await Until(() => t.IgnoredFolders.Contains(@"\Old"), "ignored Old");
+            rows = (List<ResultRow>)cmpGrid.ItemsSource!;
+            Assert.DoesNotContain(rows, r => r.Item.RelPath.StartsWith("Old"));
+            Assert.Contains(rows, r => r.Item.RelPath.StartsWith("Archive")); // other "only in backup" rows stay
+            Assert.Contains(view.GetVisualDescendants().OfType<TextBlock>(), tb => tb.Text == @"\Old"); // Settings › Ignored folders
+            t.IgnoredFolders.Remove(@"\Old"); // the restore steps below use Old\gone.txt
+            store.SaveTargets();
+
             // ---- restore one file from the target into the download path
             Tab(view, "TabRestore");
             var tree = (List<TreeNode>)Find<TreeView>(view, "Tree").ItemsSource!;
@@ -386,6 +405,32 @@ public class UiFlowTests
             frows = view.FindView;
             Assert.DoesNotContain(frows, r => r.Item.Status == FindStatus.NotFound);
             Assert.True(frows.Count > 0);
+
+            // right-click › Ignore this folder in A / found copy's folder in B (this session's lists)
+            var fGrid = Find<DataGrid>(view, "FindGrid");
+            MenuItem FMenu(string header) => fGrid.ContextMenu!.Items.OfType<MenuItem>().First(m => m.Header as string == header);
+            fGrid.SelectedItem = frows.First(r => r.PathText == @"Photos\2025\new1.jpg");
+            FMenu("Ignore this folder in A…").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            var ia = await Dialog("Ignore in A");
+            Assert.Equal(@"Photos\2025", ia.GetVisualDescendants().OfType<ComboBox>().Single().SelectedItem);
+            Click(DialogButton(ia, "Ignore"));
+            await Until(() => Find<TextBox>(view, "FindIgnA").Text == @"node_modules; Photos\2025", "ignore in A text");
+            Assert.DoesNotContain(view.FindView, r => r.PathText.StartsWith(@"Photos\2025"));
+            Assert.Contains(view.FindView, r => r.PathText == "new.txt");
+            fGrid.SelectedItem = view.FindView.First(r => r.PathText == @"Docs\report.txt");
+            FMenu("Ignore found copy's folder in B…").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            var ib = await Dialog("Ignore in B");
+            Click(DialogButton(ib, "Ignore"));
+            await Until(() => Find<TextBox>(view, "FindIgnB").Text == @"\Docs", "ignore in B text");
+            Assert.Contains(view.FindView, r => r.PathText == @"Docs\report.txt"); // B: rows stay until searching again
+            Click(Find<Button>(view, "FindBtn"));
+            await Until(() => !view.IsBusy && view.FindView.Any(r => r.PathText == @"Docs\report.txt" && r.Item.Status == FindStatus.NotFound), "find with B ignore");
+            Find<TextBox>(view, "FindIgnA").Text = "node_modules";
+            Find<TextBox>(view, "FindIgnB").Text = "";
+            Pump();
+            Click(Find<Button>(view, "FindBtn"));
+            await Until(() => !view.IsBusy && view.FindView.Any(r => r.PathText == @"Docs\report.txt" && r.Item.Status != FindStatus.NotFound), "find again");
+            frows = view.FindView;
 
             // ---- delete queue: add from Find copies (right-click), remove one, delete the rest after confirming
             var findGrid = Find<DataGrid>(view, "FindGrid");

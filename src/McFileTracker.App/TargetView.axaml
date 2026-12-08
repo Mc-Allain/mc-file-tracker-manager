@@ -135,6 +135,8 @@
                   <MenuItem Header="Expand all folders" Click="CtxExpandAll"/>
                   <MenuItem Header="Collapse all folders" Click="CtxCollapseAll"/>
                   <Separator/>
+                  <MenuItem Header="Add to ignored folders…" Click="CtxIgnore" x:Name="CtxIgn"/>
+                  <Separator/>
                   <MenuItem Header="Add PC file to delete queue" Click="CtxQueuePc" x:Name="CtxQPc" Foreground="{DynamicResource Danger}"/>
                   <MenuItem Header="Add backup copy to delete queue" Click="CtxQueueBackup" x:Name="CtxQBk" Foreground="{DynamicResource Danger}"/>
                   <Separator/>
@@ -259,6 +261,9 @@
                   <MenuItem Header="Open on PC (in Explorer)" Click="FindCtxOpenPc"/>
                   <MenuItem Header="Open found copy (in Explorer)" Click="FindCtxOpenFound"/>
                   <MenuItem Header="Copy path" Click="FindCtxCopy"/>
+                  <Separator/>
+                  <MenuItem Header="Ignore this folder in A…" Click="FindCtxIgnoreA" x:Name="FindIgnAMenu"/>
+                  <MenuItem Header="Ignore found copy's folder in B…" Click="FindCtxIgnoreB" x:Name="FindIgnBMenu"/>
                   <Separator/>
                   <MenuItem Header="Add PC file to delete queue" Click="FindQueuePc" x:Name="FindQPc" Foreground="{DynamicResource Danger}"/>
                   <MenuItem Header="Add backup copy to delete queue" Click="FindQueueBackup" x:Name="FindQBk" Foreground="{DynamicResource Danger}"/>
@@ -541,7 +546,7 @@
               <StackPanel Spacing="8">
                 <TextBlock Classes="h" Text="Ignored folders"/>
                 <TextBlock Classes="muted" TextWrapping="Wrap"
-                           Text="Left out on both sides when comparing, backing up and restoring with this target. A name (e.g. node_modules) matches that folder anywhere; a path with \ (e.g. Projects\old) matches from the compared folder. * and ? work as wildcards."/>
+                           Text="Left out on both sides when comparing, backing up and restoring with this target. A name (e.g. node_modules) matches that folder anywhere; a path with \ (e.g. Projects\old) matches from the compared folder; a leading \ (e.g. \Old) means only that folder right inside the compared folder. * and ? work as wildcards. Tip: right-click a row in the Compare results › Add to ignored folders."/>
                 <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
                   <TextBox x:Name="IgnoreBox" Watermark="Folder name or path, e.g. node_modules"/>
                   <Button Grid.Column="1" Classes="accent" Content="Add" Click="AddIgnoreClick"/>

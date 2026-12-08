@@ -290,7 +290,7 @@ public partial class TargetView : UserControl, IPage
     /// looking around (tabs, filters, search, scrolling, Explorer, CSV) still works.</summary>
     void SetLocked(bool locked)
     {
-        var extra = new Control[] { CtxQPc, CtxQBk, FindQPc, FindQBk, DqCtxRemove, SettingsBody };
+        var extra = new Control[] { CtxQPc, CtxQBk, FindQPc, FindQBk, DqCtxRemove, SettingsBody, CtxIgn, FindIgnAMenu, FindIgnBMenu };
         foreach (var c in this.GetLogicalDescendants().OfType<Control>().Where(c => Equals(c.Tag, "lock")).Concat(extra))
             c.IsEnabled = !locked;
         if (locked) return;

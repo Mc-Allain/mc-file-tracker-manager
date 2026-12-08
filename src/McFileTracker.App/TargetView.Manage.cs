@@ -358,7 +358,7 @@ public partial class TargetView
 
     void AddIgnore(string raw)
     {
-        var rule = PathUtil.CleanRel(raw.Trim());
+        var rule = IgnoreRules.Clean(raw);
         var err = IgnoreRules.Validate(rule);
         if (err == null && _t.IgnoredFolders.Contains(rule, PathUtil.Cmp)) err = "That's already in the list.";
         if (err == null && IgnoreRules.DefaultFolders.Contains(rule, PathUtil.Cmp)) err = "That's already ignored (built in).";
@@ -369,7 +369,7 @@ public partial class TargetView
         Store.SaveTargets();
         IgnoreBox.Text = "";
         LoadIgnores();
-        IgnoreChanged();
+        ApplyAddedIgnores(); // adding only leaves things out: filter the comparison again, no new scan
     }
 
     async void BrowseIgnoreClick(object? s, RoutedEventArgs e)
