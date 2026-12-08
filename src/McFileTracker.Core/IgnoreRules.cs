@@ -1,0 +1,71 @@
+using System.Text.RegularExpressions;
+
+namespace McFileTracker.Core;
+
+/// <summary>Which folders and files a scan leaves out. The built-in rules can't be removed; the user's folder rules
+/// are per target. A rule without a backslash matches a folder with that name anywhere; with a backslash it matches
+/// a path from the compared root. Both may use * and ?.</summary>
+public sealed class IgnoreRules
+{
+    /// <summary>Folder names the app writes into a target root (versions and logs).</summary>
+    public const string VersionsFolder = "_versions";
+    public const string AppFolder = "_MCFileTracker";
+    public const string MarkerFile = ".mcfiletracker.json";
+    public const string TempSuffix = ".mcft-tmp";
+    public const string OldSuffix = ".mcft-old";
+
+    public static readonly string[] DefaultFolders = { "$RECYCLE.BIN", "System Volume Information", "found.000" };
+    public static readonly string[] DefaultFiles = { "Thumbs.db", "desktop.ini", ".DS_Store", "*" + TempSuffix, "*" + OldSuffix, MarkerFile };
+    /// <summary>App folders, ignored only at the target root.</summary>
+    public static readonly string[] TargetRootFolders = { VersionsFolder, AppFolder };
+
+    /// <summary>Everything locked, for display.</summary>
+    public static IEnumerable<string> DefaultsForDisplay =>
+        DefaultFolders.Select(f => f + "  (folder)")
+            .Concat(TargetRootFolders.Select(f => f + "  (app folder, backup root only)"))
+            .Concat(DefaultFiles.Select(f => f + "  (file)"));
+
+    readonly List<Regex> _nameRules = new();
+    readonly List<Regex> _pathRules = new();
+    readonly List<Regex> _fileRules = new();
+
+    public IgnoreRules(IEnumerable<string>? userFolders = null)
+    {
+        foreach (var f in DefaultFolders) _nameRules.Add(Glob(f));
+        foreach (var f in DefaultFiles) _fileRules.Add(Glob(f));
+        foreach (var raw in userFolders ?? Array.Empty<string>())
+        {
+            var r = PathUtil.CleanRel(raw.Trim());
+            if (r.Length == 0) continue;
+            (r.Contains('\\') ? _pathRules : _nameRules).Add(Glob(r));
+        }
+    }
+
+    static Regex Glob(string pattern) =>
+        new("^" + Regex.Escape(pattern).Replace(@"\*", ".*").Replace(@"\?", ".") + "$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <param name="relPath">folder path relative to the compared root</param>
+    public bool IgnoreFolder(string relPath)
+    {
+        var name = PathUtil.NameOf(relPath);
+        foreach (var r in _nameRules) if (r.IsMatch(name)) return true;
+        foreach (var r in _pathRules) if (r.IsMatch(relPath)) return true;
+        return false;
+    }
+
+    public bool IgnoreFile(string name)
+    {
+        foreach (var r in _fileRules) if (r.IsMatch(name)) return true;
+        return false;
+    }
+
+    /// <summary>Checks a user rule before it's added: returns an error message, or null when it's fine.</summary>
+    public static string? Validate(string rule)
+    {
+        var r = PathUtil.CleanRel(rule.Trim());
+        if (r.Length == 0) return "Enter a folder name or path.";
+        if (r.Contains(':')) return "Use a folder name (e.g. node_modules) or a path inside the compared folders (e.g. Projects\\old), not a full path with a drive letter.";
+        if (r.IndexOfAny(new[] { '<', '>', '"', '|' }) >= 0) return "The rule contains characters that can't be in a folder name.";
+        return null;
+    }
+}

@@ -1,0 +1,75 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="McFileTracker.App.MainWindow"
+        Title="MC File Tracker Manager"
+        Icon="avares://MCFileTracker/Assets/icon.ico"
+        Width="1280" Height="820" MinWidth="900" MinHeight="600"
+        WindowStartupLocation="CenterScreen"
+        DragDrop.AllowDrop="True">
+
+  <Grid>
+    <DockPanel>
+      <!-- top bar, like the hub's -->
+      <Border DockPanel.Dock="Top" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="16,8">
+        <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto" ColumnSpacing="12">
+          <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+            <Image Source="avares://MCFileTracker/Assets/icon.png" Width="20" Height="20"/>
+            <TextBlock Text="MC File Tracker Manager" FontWeight="Bold" VerticalAlignment="Center"/>
+          </StackPanel>
+          <StackPanel Grid.Column="1" x:Name="Crumbs" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+            <TextBlock Text="›" Classes="muted"/>
+            <Button x:Name="CrumbHome" Classes="plain small" Content="Targets" Click="HomeClick" ToolTip.Tip="Back to targets (Alt+←)"/>
+            <TextBlock x:Name="CrumbSep" Text="›" Classes="muted" IsVisible="False"/>
+            <TextBlock x:Name="CrumbTarget" FontWeight="SemiBold" IsVisible="False" VerticalAlignment="Center"/>
+          </StackPanel>
+          <TextBlock Grid.Column="3" x:Name="DropHint" Classes="muted small" VerticalAlignment="Center"/>
+          <Border Grid.Column="4" Classes="seg" ToolTip.Tip="Theme">
+            <StackPanel Orientation="Horizontal" Spacing="2">
+              <RadioButton x:Name="ThemeSystem" Classes="seg small" GroupName="theme" Content="System" Click="ThemeClick"/>
+              <RadioButton x:Name="ThemeLight" Classes="seg small" GroupName="theme" Content="Light" Click="ThemeClick"/>
+              <RadioButton x:Name="ThemeDark" Classes="seg small" GroupName="theme" Content="Dark" Click="ThemeClick"/>
+            </StackPanel>
+          </Border>
+          <StackPanel Grid.Column="5" Orientation="Horizontal" Spacing="6">
+            <Button Classes="ghost" Content="Hotkeys" Click="HotkeysClick" ToolTip.Tip="F1"/>
+            <Button Classes="ghost" Content="Settings" Click="SettingsClick" ToolTip.Tip="Ctrl+,"/>
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <!-- a running task's progress, minimized to a bar -->
+      <Border DockPanel.Dock="Bottom" x:Name="MiniBar" IsVisible="False" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="16,8">
+        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="14">
+          <StackPanel Spacing="2" VerticalAlignment="Center" MaxWidth="380">
+            <TextBlock x:Name="MiniTitle" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+            <TextBlock x:Name="MiniTarget" Classes="small muted" TextTrimming="CharacterEllipsis"/>
+          </StackPanel>
+          <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
+            <ProgressBar x:Name="MiniProgress" Minimum="0" Maximum="100" Height="8" MinHeight="8"/>
+            <TextBlock x:Name="MiniStats" Classes="small" TextTrimming="CharacterEllipsis"/>
+          </StackPanel>
+          <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+            <Button x:Name="MiniPause" Classes="ghost" Content="Pause" Click="MiniPauseClick"/>
+            <Button x:Name="MiniCancel" Classes="ghost danger" Content="Cancel" Click="MiniCancelClick"/>
+            <Button x:Name="MiniShow" Classes="accent" Content="Show" Click="MiniShowClick" ToolTip.Tip="Show the progress again"/>
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <ContentControl x:Name="Host"/>
+    </DockPanel>
+
+    <!-- shown while files are dragged over the window -->
+    <Border x:Name="DropOverlay" IsVisible="False" Background="{DynamicResource Backdrop}" IsHitTestVisible="False">
+      <Border Classes="card" Padding="28,22" HorizontalAlignment="Center" VerticalAlignment="Center" BorderBrush="{DynamicResource Accent}" BorderThickness="2">
+        <StackPanel Spacing="6" HorizontalAlignment="Center">
+          <TextBlock x:Name="DropTitle" Classes="h" FontSize="17" HorizontalAlignment="Center"/>
+          <TextBlock x:Name="DropText" Classes="muted" HorizontalAlignment="Center" TextAlignment="Center" MaxWidth="420" TextWrapping="Wrap"/>
+        </StackPanel>
+      </Border>
+    </Border>
+
+    <!-- in-app toasts -->
+    <StackPanel x:Name="Toasts" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,18,18" Spacing="8" MaxWidth="420"/>
+  </Grid>
+</Window>

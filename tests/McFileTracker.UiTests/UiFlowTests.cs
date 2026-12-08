@@ -1,0 +1,570 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Headless;
+using Avalonia.Headless.XUnit;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using McFileTracker.App;
+using McFileTracker.Core;
+using Xunit;
+
+[assembly: AvaloniaTestApplication(typeof(McFileTracker.UiTests.TestApp))]
+
+namespace McFileTracker.UiTests;
+
+public static class TestApp
+{
+    /// <summary>App data goes to a new temporary folder, never the real %APPDATA%\MCFileTracker.</summary>
+    public static readonly string Root = Path.Combine(Path.GetTempPath(), "mcft-uitests", Guid.NewGuid().ToString("N"));
+
+    public static AppBuilder BuildAvaloniaApp()
+    {
+        Directory.CreateDirectory(Path.Combine(Root, "appdata"));
+        Environment.SetEnvironmentVariable("MCFT_DATA_DIR", Path.Combine(Root, "appdata"));
+        Environment.SetEnvironmentVariable("MCFT_NO_RECYCLE", "1"); // test deletes are permanent: nothing lands in the Recycle Bin
+        // whatever order the tests run in, the temporary folder goes when the test run ends
+        AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+        {
+            try { if (Directory.Exists(Root)) Directory.Delete(Root, recursive: true); } catch { }
+            try
+            {
+                var parent = Path.GetDirectoryName(Root)!;
+                if (Directory.Exists(parent) && !Directory.EnumerateFileSystemEntries(parent).Any()) Directory.Delete(parent);
+            }
+            catch { }
+        };
+        return AppBuilder.Configure<McFileTracker.App.App>()
+            .UseSkia()
+            .WithInterFont()
+            .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false });
+    }
+}
+
+/// <summary>Drives the real windows with generated test files: compare, back up (with the large-video review at a
+/// 5 MB test limit and test videos under 10 MB), restore, history, theme. Screenshots go to MCFT_SHOTS when set.</summary>
+public class UiFlowTests
+{
+    static readonly string? Shots = Environment.GetEnvironmentVariable("MCFT_SHOTS");
+    static readonly DateTime Old = new(2025, 3, 1, 10, 0, 0, DateTimeKind.Local);
+    static readonly DateTime New = new(2025, 6, 1, 10, 0, 0, DateTimeKind.Local);
+
+    static string MakeFile(string path, int size, byte fill, DateTime time)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var b = new byte[size];
+        Array.Fill(b, fill);
+        File.WriteAllBytes(path, b);
+        File.SetLastWriteTime(path, time);
+        return path;
+    }
+
+    static void Pump()
+    {
+        Dispatcher.UIThread.RunJobs();
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    static async Task Until(Func<bool> cond, string what, int ms = 20000)
+    {
+        var end = DateTime.UtcNow.AddMilliseconds(ms);
+        while (!cond())
+        {
+            Pump();
+            if (DateTime.UtcNow > end) throw new TimeoutException("Waited too long for: " + what);
+            await Task.Delay(25);
+        }
+        Pump();
+    }
+
+    static void Shot(TopLevel w, string name)
+    {
+        if (Shots == null) return;
+        Directory.CreateDirectory(Shots);
+        Pump();
+        w.CaptureRenderedFrame()?.Save(Path.Combine(Shots, name + ".png"));
+    }
+
+    static void Click(Button b) => b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    static void Click(ToggleButton b) { b.IsChecked = !b.IsChecked; b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); }
+
+    static async Task<DialogWindow> Dialog(string titleStart)
+    {
+        await Until(() => DialogWindow.Open.Any(d => d.Title!.StartsWith(titleStart)), "dialog " + titleStart);
+        var d = DialogWindow.Open.Last(d => d.Title!.StartsWith(titleStart));
+        d.Width = Math.Max(d.Width, 500);
+        return d;
+    }
+
+    static Button DialogButton(DialogWindow d, string textStart) =>
+        d.GetVisualDescendants().OfType<Button>().First(b => (b.Content as string ?? "").StartsWith(textStart));
+
+    static void Tab(Control view, string name)
+    {
+        var rb = Find<RadioButton>(view, name);
+        rb.IsChecked = true;
+        rb.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Pump();
+    }
+
+    static T Find<T>(Control c, string name) where T : Control => c.FindControl<T>(name) ?? throw new Exception("No control " + name);
+
+    [AvaloniaFact]
+    public async Task Full_flow_with_generated_files()
+    {
+        var root = TestApp.Root;
+        var ssd = Path.Combine(root, "fake-ssd");
+        var stage = Path.Combine(root, "stage");
+        try
+        {
+            MakeFile(Path.Combine(ssd, @"Photos\2024\a.jpg"), 2048, 1, Old);
+            MakeFile(Path.Combine(ssd, @"Docs\report.txt"), 100, 1, Old);
+            MakeFile(Path.Combine(ssd, @"Videos\clip.mp4"), 6 * 1024 * 1024, 3, Old);
+            MakeFile(Path.Combine(ssd, @"Old\gone.txt"), 50, 1, Old);
+            MakeFile(Path.Combine(stage, @"Photos\2024\a.jpg"), 2048, 1, Old);
+            MakeFile(Path.Combine(stage, @"Photos\2025\new1.jpg"), 3000, 2, New);
+            MakeFile(Path.Combine(stage, @"Photos\2025\new2.jpg"), 4000, 2, New);
+            MakeFile(Path.Combine(stage, @"Docs\report.txt"), 140, 2, New);
+            MakeFile(Path.Combine(stage, @"Videos\clip.mp4"), 7 * 1024 * 1024, 9, New);
+            MakeFile(Path.Combine(stage, "new.txt"), 10, 2, New);
+            MakeFile(Path.Combine(stage, @"node_modules\x.js"), 10, 2, New);
+            Directory.CreateDirectory(Path.Combine(stage, @"empty\deeper"));
+
+            var store = McFileTracker.App.App.Instance.Store;
+            var t = TargetLocator.Create(ssd, "Test SSD", TargetKind.Folder, store.Targets, out var err)!;
+            Assert.Null(err);
+            t.DownloadPath = stage;
+            store.Targets.Add(t);
+            store.SaveTargets();
+
+            var win = new MainWindow { Width = 1300, Height = 860 };
+            win.Show();
+            win.ShowHome();
+            Shot(win, "01-home");
+
+            win.ShowTarget(t);
+            var view = (TargetView)win.FindControl<ContentControl>("Host")!.Content!;
+            Pump();
+
+            // ---- target settings: video limit to 5 MB for testing (asks to confirm), ignore node_modules
+            Tab(view, "TabSettings");
+            Find<NumericUpDown>(view, "VideoLimitBox").Value = 5;
+            var save = view.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "Save");
+            Click(save);
+            var confirm = await Dialog("Change the large video limit?");
+            Shot(confirm, "02-video-limit-confirm");
+            Click(DialogButton(confirm, "Change limit"));
+            await Until(() => Math.Abs(t.VideoLimitMb - 5) < 0.01, "limit saved");
+            Find<TextBox>(view, "IgnoreBox").Text = "node_modules";
+            Click(view.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "Add"));
+            Assert.Contains("node_modules", t.IgnoredFolders);
+            Shot(win, "03-settings");
+
+            // ---- compare download path with target root
+            Tab(view, "TabCompare");
+            Click(Find<Button>(view, "CompareBtn"));
+            await Until(() => !view.IsBusy && (Find<DataGrid>(view, "ResultsGrid").ItemsSource as List<ResultRow>)?.Count > 0, "compare");
+            Shot(win, "04-compare");
+            var rows = (List<ResultRow>)Find<DataGrid>(view, "ResultsGrid").ItemsSource!;
+            string Rows() => string.Join(" | ", rows.Select(r => $"{r.StatusText}:{r.Item.RelPath}"));
+            Assert.Contains(rows, r => r.Item.Status == ItemStatus.NewFolder && r.Item.RelPath == @"Photos\2025" && r.Item.FileCount == 2);
+            Assert.Contains(rows, r => r.Item.Status == ItemStatus.New && r.Item.RelPath == "new.txt");
+            Assert.Contains(rows, r => r.Item.Status == ItemStatus.Modified && r.Item.RelPath == @"Docs\report.txt");
+            var clipRow = rows.Single(r => r.Item.RelPath == @"Videos\clip.mp4");
+            Assert.True(clipRow.IsLargeVideoUpdate);
+            Assert.DoesNotContain(rows, r => r.Item.RelPath.Contains("node_modules") || r.Item.RelPath.StartsWith("empty"));
+            Assert.DoesNotContain(rows, r => r.Item.Status == ItemStatus.OnlyInBackupFolder); // hidden by default here
+            Assert.Equal(4, rows.Count); // Unchanged hidden too
+
+            // show "only in backup" and expand the new folder
+            Click(Find<ToggleButton>(view, "FGone"));
+            rows.Single(r => r.HasChildren && r.Item.Status == ItemStatus.NewFolder).IsExpanded = true;
+            Click(Find<ToggleButton>(view, "FNew")); Click(Find<ToggleButton>(view, "FNew")); // rebuild view
+            rows = (List<ResultRow>)Find<DataGrid>(view, "ResultsGrid").ItemsSource!;
+            Assert.Contains(rows, r => r.Item.Status == ItemStatus.OnlyInBackupFolder && r.Item.RelPath == "Old");
+            Assert.Contains(rows, r => r.Item.RelPath == @"Photos\2025\new1.jpg");
+            Shot(win, "05-compare-expanded");
+
+            // right-click › delete queue from Compare: "Old" exists only in the backup
+            var resGrid = Find<DataGrid>(view, "ResultsGrid");
+            MenuItem CmpMenu(string header) => resGrid.ContextMenu!.Items.OfType<MenuItem>().First(m => m.Header as string == header);
+            resGrid.SelectedItem = rows.First(r => r.Item.RelPath == "Old");
+            CmpMenu("Add PC file to delete queue").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Pump();
+            Assert.Empty(t.DeleteQueue); // nothing on the PC side to delete
+            CmpMenu("Add backup copy to delete queue").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            await Until(() => t.DeleteQueue.Count == 1, "queued backup folder");
+            var oldEntry = t.DeleteQueue[0];
+            Assert.True(oldEntry.IsFolder && oldEntry.OnlyCopy && oldEntry.FileCount == 1 && oldEntry.Path == "Old");
+            t.DeleteQueue.Clear(); // leave the queue empty for the rest of the flow
+
+            // ---- search whole backup: a copy of new1.jpg already sits in another folder of the target
+            MakeFile(Path.Combine(ssd, @"Archive\2023\new1.jpg"), 3000, 2, New);
+            Click(Find<Button>(view, "SearchWholeBtn"));
+            var sw = await Dialog("Search whole backup");
+            Click(DialogButton(sw, "Search"));
+            var swDone = await Dialog("Search finished");
+            Shot(swDone, "05b-search-whole-done");
+            Click(DialogButton(swDone, "OK"));
+            await Until(() => !view.IsBusy && DialogWindow.Open.Count == 0, "search whole");
+            Shot(win, "05c-after-search-whole");
+            var n1 = rows.First(r => r.Item.RelPath == @"Photos\2025\new1.jpg");
+            Assert.False(n1.IsChecked);
+            Assert.Contains(@"Archive\2023\new1.jpg", n1.Note);
+            n1.IsChecked = true; // back up anyway, as before
+            Pump();
+
+            // ---- back up: preview → copy → large video review (delete old) → confirm → done
+            Click(Find<Button>(view, "BackupBtn"));
+            var preview = await Dialog("Back up to");
+            Shot(preview, "06-backup-preview");
+            Click(DialogButton(preview, "Back up 5 files"));
+            var review = await Dialog("Large videos");
+            Shot(review, "07-video-review");
+            Assert.Equal(6 * 1024 * 1024, new FileInfo(Path.Combine(ssd, @"Videos\clip.mp4")).Length); // old untouched while asking
+            review.GetVisualDescendants().OfType<RadioButton>().First(r => r.Content as string == "Delete old").IsChecked = true;
+            Click(DialogButton(review, "Apply"));
+            var del = await Dialog("Delete old video versions?");
+            Shot(del, "08-delete-confirm");
+            Click(DialogButton(del, "Delete 1 old version"));
+            var done = await Dialog("Backup finished");
+            Shot(done, "09-backup-done");
+            Click(DialogButton(done, "OK"));
+            await Until(() => !view.IsBusy && DialogWindow.Open.Count == 0, "re-compare");
+            Pump();
+            Shot(win, "10-after-backup");
+
+            Assert.Equal(7 * 1024 * 1024, new FileInfo(Path.Combine(ssd, @"Videos\clip.mp4")).Length);
+            Assert.Equal(140, new FileInfo(Path.Combine(ssd, @"Docs\report.txt")).Length);
+            Assert.True(File.Exists(Path.Combine(ssd, @"Photos\2025\new2.jpg")));
+            Assert.True(File.Exists(Path.Combine(ssd, "new.txt")));
+            Assert.False(Directory.Exists(Path.Combine(ssd, "node_modules")));
+            Assert.False(Directory.Exists(Path.Combine(ssd, "empty")));
+            Assert.True(File.Exists(Path.Combine(ssd, @"Old\gone.txt"))); // never deleted
+            var versions = Directory.GetFiles(Path.Combine(ssd, "_versions"), "*", SearchOption.AllDirectories);
+            Assert.Single(versions); // report's old version; the old video was deleted as chosen
+            Assert.StartsWith("report (", Path.GetFileName(versions[0]));
+            Assert.Empty(Directory.GetFiles(ssd, "*.mcft-*", SearchOption.AllDirectories));
+            Assert.NotEmpty(Directory.GetFiles(Path.Combine(ssd, "_MCFileTracker", "logs")));
+            rows = (List<ResultRow>)Find<DataGrid>(view, "ResultsGrid").ItemsSource!;
+            Assert.DoesNotContain(rows, r => r.CanCheck);
+
+            // ---- restore one file from the target into the download path
+            Tab(view, "TabRestore");
+            var tree = (List<TreeNode>)Find<TreeView>(view, "Tree").ItemsSource!;
+
+            // folder path box: jump to a folder (relative, with /), to a file (full path), and a missing one
+            var pathBox = Find<TextBox>(view, "RestorePathBox");
+            var treeView = Find<TreeView>(view, "Tree");
+            pathBox.Text = "photos/2025";
+            Click(view.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "Go"));
+            Pump();
+            var sel = Assert.IsType<TreeNode>(treeView.SelectedItem);
+            Assert.Equal(@"Photos\2025", sel.RelPath);
+            Assert.True(tree.Single(n => n.Name == "Photos").IsExpanded);
+            Assert.Equal(@"Photos\2025", pathBox.Text);
+            Assert.DoesNotContain(tree, n => n.IsChecked != false); // nothing ticked
+            Shot(win, "11a-restore-go-to");
+            Assert.True(view.GoToPath(Path.Combine(ssd, "Videos", "clip.mp4")));
+            Assert.Equal(@"Videos\clip.mp4", ((TreeNode)treeView.SelectedItem!).RelPath);
+            Assert.False(view.GoToPath(@"Photos\nope\deeper"));
+            Assert.Equal("Photos", ((TreeNode)treeView.SelectedItem!).RelPath); // opened as far as it got
+            Assert.False(view.GoToPath(@"C:\Windows"));
+            foreach (var n in tree.Where(n => n.IsDir)) n.IsExpanded = false;
+            Pump();
+            var oldNode = tree.Single(n => n.Name == "Old");
+            oldNode.IsExpanded = true;
+            oldNode.Children.Single(c => c.Name == "gone.txt").IsChecked = true;
+            Pump();
+            Shot(win, "11-restore");
+            Click(Find<Button>(view, "RestoreBtn"));
+            var rp = await Dialog("Restore to the download path");
+            Shot(rp, "12-restore-preview");
+            Click(DialogButton(rp, "Restore 1 file"));
+            var rdone = await Dialog("Restore finished");
+            Click(DialogButton(rdone, "OK"));
+            await Until(() => !view.IsBusy && DialogWindow.Open.Count == 0, "restore");
+            Assert.True(File.Exists(Path.Combine(stage, @"Old\gone.txt")));
+
+            // ---- minimize the progress while a task runs: restore the same file again with "Ask", so it waits on a question
+            Find<RadioButton>(view, "ConflictAsk").IsChecked = true;
+            Click(Find<Button>(view, "RestoreBtn"));
+            var rp2 = await Dialog("Restore to the download path");
+            Click(DialogButton(rp2, "Restore 1 file"));
+            var ask = await Dialog("File already exists");
+            Assert.True(view.IsBusy);
+            var overlay = Find<Border>(view, "Overlay");
+            var mini = win.FindControl<Border>("MiniBar")!;
+            var host = win.FindControl<ContentControl>("Host")!;
+            Assert.True(overlay.IsVisible && !mini.IsVisible);
+            Click(Find<Button>(view, "OvMin"));
+            Pump();
+            Assert.False(overlay.IsVisible);
+            Assert.True(mini.IsVisible);
+            Assert.Equal("Restoring from Test SSD…", win.FindControl<TextBlock>("MiniTitle")!.Text);
+            // looking around works, starting or changing things doesn't
+            Assert.False(Find<Button>(view, "CompareBtn").IsEnabled);
+            Assert.False(Find<Button>(view, "RestoreBtn").IsEnabled);
+            Assert.False(Find<Button>(view, "BackupBtn").IsEnabled);
+            Assert.False(Find<StackPanel>(view, "SettingsBody").IsEnabled);
+            Assert.False(Find<MenuItem>(view, "CtxQBk").IsEnabled);
+            Tab(view, "TabHistory");
+            Assert.True(Find<Control>(view, "PanelHistory").IsVisible);
+            Tab(view, "TabRestore");
+            Assert.False(Find<Button>(view, "RestoreBtn").IsEnabled); // ticking doesn't re-enable it
+            Shot(win, "11b-progress-minimized");
+            // home: the task keeps running, the bar stays; adding/removing targets waits
+            Click(win.FindControl<Button>("CrumbHome")!);
+            await Until(() => host.Content is HomeView, "home while busy");
+            Assert.True(view.IsBusy && mini.IsVisible);
+            Assert.True(win.BlockedByWork());
+            Shot(win, "11c-home-while-busy");
+            win.ShowTarget(t); // back to the same page, not a new one
+            Assert.Same(view, host.Content);
+            Click(win.FindControl<Button>("CrumbHome")!);
+            await Until(() => host.Content is HomeView, "home again");
+            Click(win.FindControl<Button>("MiniShow")!); // Show: back to the page with the full progress
+            Pump();
+            Assert.Same(view, host.Content);
+            Assert.True(overlay.IsVisible && !mini.IsVisible);
+            Shot(win, "11d-progress-shown");
+            // minimized when it finishes: the bar goes, the page comes back, buttons work again
+            Click(Find<Button>(view, "OvMin"));
+            Click(win.FindControl<Button>("CrumbHome")!);
+            await Until(() => host.Content is HomeView, "home a third time");
+            Click(DialogButton(ask, "Skip"));
+            var rdone2 = await Dialog("Restore finished");
+            Click(DialogButton(rdone2, "OK"));
+            await Until(() => !view.IsBusy && DialogWindow.Open.Count == 0, "restore 2");
+            Assert.Same(view, host.Content);
+            Assert.False(mini.IsVisible || overlay.IsVisible);
+            Assert.False(win.BlockedByWork());
+            Assert.True(Find<Button>(view, "RestoreBtn").IsEnabled && Find<Button>(view, "CompareBtn").IsEnabled);
+            Assert.True(Find<StackPanel>(view, "SettingsBody").IsEnabled && Find<MenuItem>(view, "CtxQBk").IsEnabled);
+            Find<RadioButton>(view, "ConflictSkip").IsChecked = true;
+            Assert.False(Directory.Exists(Path.Combine(stage, "_versions")));
+
+            // ---- create folders only: the path down to a ticked folder, no files, not its subfolders
+            MakeFile(Path.Combine(ssd, @"Deep\Level1\Level2\Inner\x.txt"), 10, 1, Old);
+            Click(view.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "↻ Reload"));
+            Pump();
+            tree = (List<TreeNode>)Find<TreeView>(view, "Tree").ItemsSource!;
+            var deep = tree.Single(n => n.Name == "Deep");
+            deep.IsExpanded = true;
+            var l1 = deep.Children.Single(c => c.Name == "Level1");
+            l1.IsExpanded = true;
+            l1.Children.Single(c => c.Name == "Level2").IsChecked = true;
+            Pump();
+            Click(Find<Button>(view, "FoldersBtn"));
+            var fd = await Dialog("Create folders only");
+            Shot(fd, "12b-folders-only");
+            Click(DialogButton(fd, "Create folders"));
+            await Until(() => DialogWindow.Open.Count == 0, "folders created");
+            Assert.True(Directory.Exists(Path.Combine(stage, @"Deep\Level1\Level2")));
+            Assert.False(Directory.Exists(Path.Combine(stage, @"Deep\Level1\Level2\Inner")));
+            Assert.Empty(Directory.GetFiles(Path.Combine(stage, "Deep"), "*", SearchOption.AllDirectories));
+
+            // ---- Find copies tab: every file of the download path against the whole target
+            Tab(view, "TabFind");
+            Find<TextBox>(view, "FindB").Text = "";
+            Click(Find<Button>(view, "FindBtn"));
+            await Until(() => !view.IsBusy && (Find<DataGrid>(view, "FindGrid").ItemsSource as List<FindRow>) != null, "find copies");
+            Click(Find<ToggleButton>(view, "FfSame"));
+            Pump();
+            Shot(win, "12c-find-copies");
+            var frows = (List<FindRow>)Find<DataGrid>(view, "FindGrid").ItemsSource!;
+            Assert.Contains(frows, r => r.PathText == @"Photos\2025\new1.jpg" && r.Item.Status == FindStatus.SamePlace && r.Item.Locations.Count == 2 && r.Item.Locations[0] == r.PathText);
+            // the target's Ignored folders (node_modules) don't apply in Find copies: its file shows up as not found
+            Assert.Equal(new[] { @"node_modules\x.js" }, frows.Where(r => r.Item.Status == FindStatus.NotFound).Select(r => r.PathText));
+            // ...until it's put in this search's own "Ignore in A"
+            Find<TextBox>(view, "FindIgnA").Text = "node_modules";
+            Pump();
+            Click(Find<Button>(view, "FindBtn"));
+            await Until(() => !view.IsBusy && view.FindView.All(r => !r.PathText.StartsWith("node_modules")), "find with ignore");
+            frows = view.FindView;
+            Assert.DoesNotContain(frows, r => r.Item.Status == FindStatus.NotFound);
+            Assert.True(frows.Count > 0);
+
+            // ---- delete queue: add from Find copies (right-click), remove one, delete the rest after confirming
+            var findGrid = Find<DataGrid>(view, "FindGrid");
+            MenuItem FindMenu(string header) => findGrid.ContextMenu!.Items.OfType<MenuItem>().First(m => m.Header as string == header);
+            findGrid.SelectedItem = frows.First(r => r.PathText == "new.txt");
+            FindMenu("Add backup copy to delete queue").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            await Until(() => t.DeleteQueue.Count == 1, "queued backup copy");
+            findGrid.SelectedItem = frows.First(r => r.PathText == @"Docs\report.txt");
+            FindMenu("Add PC file to delete queue").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            await Until(() => t.DeleteQueue.Count == 2, "queued PC file");
+            Assert.Equal(DeleteSide.Backup, t.DeleteQueue[0].Side);
+            Assert.Equal("new.txt", t.DeleteQueue[0].Path);
+            Assert.False(t.DeleteQueue[1].OnlyCopy); // same place in the backup
+
+            Tab(view, "TabDelete");
+            Assert.Equal("Delete queue (2)", Find<RadioButton>(view, "TabDelete").Content);
+            Shot(win, "12d-delete-queue");
+            var dq = Find<DataGrid>(view, "DqGrid");
+            dq.SelectedItem = ((List<DeleteRow>)dq.ItemsSource!).First(r => r.Entry.Side == DeleteSide.Pc);
+            Click(view.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "Remove from queue"));
+            Assert.Single(t.DeleteQueue);
+            Assert.True(File.Exists(Path.Combine(stage, @"Docs\report.txt"))); // removing from the queue deletes nothing
+
+            Click(Find<Button>(view, "DqDeleteBtn"));
+            var delDlg = await Dialog("Delete these items?");
+            Shot(delDlg, "12e-delete-confirm");
+            var delBtn = DialogButton(delDlg, "Delete 1 item");
+            Assert.False(delBtn.IsEnabled); // permanent in tests: must tick "I understand" first
+            delDlg.GetVisualDescendants().OfType<CheckBox>().First().IsChecked = true;
+            Assert.True(delBtn.IsEnabled);
+            Click(delBtn);
+            var delDone = await Dialog("Deleted");
+            Click(DialogButton(delDone, "OK"));
+            await Until(() => !view.IsBusy && DialogWindow.Open.Count == 0, "deleted");
+            Assert.False(File.Exists(Path.Combine(ssd, "new.txt")));
+            Assert.True(File.Exists(Path.Combine(stage, "new.txt"))); // the PC side was not touched
+            Assert.Empty(t.DeleteQueue);
+
+            // ---- Folder pairs tab: add a folder pair through its dialog, sub-tabs, Compare dropdown wording
+            Tab(view, "TabPairs");
+            Assert.True(Find<DockPanel>(view, "PanelRecords").IsVisible);
+            Assert.False(Find<DockPanel>(view, "PanelPresets").IsVisible);
+            Click(view.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "+ Folder pair"));
+            var pairDlg = await Dialog("New folder pair");
+            var boxes = pairDlg.GetVisualDescendants().OfType<TextBox>().ToList();
+            boxes[0].Text = "Photos";
+            boxes[1].Text = Path.Combine(stage, "Photos");
+            boxes[2].Text = "Photos";
+            Shot(pairDlg, "13a-new-folder-pair");
+            Click(DialogButton(pairDlg, "Save"));
+            var sameDrive = await Dialog("Same drive"); // the test folders share one drive: the warning is expected
+            Click(DialogButton(sameDrive, "Save anyway"));
+            await Until(() => DialogWindow.Open.Count == 0, "pair saved");
+            Assert.Single(t.Records);
+            Assert.Equal("Folder pairs (1)", Find<RadioButton>(view, "SubPairs").Content);
+            Shot(win, "13b-folder-pairs");
+            var sub = Find<RadioButton>(view, "SubGroups");
+            sub.IsChecked = true;
+            sub.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump();
+            Assert.False(Find<DockPanel>(view, "PanelRecords").IsVisible);
+            Assert.True(Find<DockPanel>(view, "PanelPresets").IsVisible);
+            Shot(win, "13c-pair-groups");
+            var sources = (List<SourceOption>)Find<ComboBox>(view, "SourceBox").ItemsSource!;
+            Assert.Contains(sources, o => o.Display == "Folder pair: Photos");
+
+            // ---- Find copies for a folder pair (its own folder in the target and subfolders) and for a pair group (sections)
+            async Task AddPair(string name, string pcSub, string targetSub)
+            {
+                Tab(view, "TabPairs");
+                var sp = Find<RadioButton>(view, "SubPairs");
+                sp.IsChecked = true; sp.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
+                Click(view.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "+ Folder pair"));
+                var dlg = await Dialog("New folder pair");
+                var tb = dlg.GetVisualDescendants().OfType<TextBox>().ToList();
+                tb[0].Text = name; tb[1].Text = Path.Combine(stage, pcSub); tb[2].Text = targetSub;
+                Click(DialogButton(dlg, "Save"));
+                Click(DialogButton(await Dialog("Same drive"), "Save anyway"));
+                await Until(() => DialogWindow.Open.Count == 0, "pair " + name);
+            }
+            await AddPair("Docs", "Docs", "Docs");
+            MakeFile(Path.Combine(ssd, @"Photos\Archive\Deep\new2.jpg"), 4000, 2, New); // a copy deeper inside the pair's folder
+            MakeFile(Path.Combine(stage, @"Photos\only-on-pc.jpg"), 500, 7, New);
+
+            var recList = Find<ListBox>(view, "RecordList");
+            recList.SelectedItem = ((List<RecordRow>)recList.ItemsSource!).First(r => r.Name == "Photos");
+            Click(view.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "🔍 Find copies" && b.IsEffectivelyVisible));
+            await Until(() => !view.IsBusy && view.FindView.Count > 0 && Find<RadioButton>(view, "TabFind").IsChecked == true, "find for pair");
+            Assert.Equal(Path.Combine(stage, "Photos"), Find<TextBox>(view, "FindA").Text);
+            Assert.True(Find<TextBox>(view, "FindA").IsReadOnly);
+            Assert.All(view.FindView, r => Assert.StartsWith(Path.Combine(ssd, "Photos"), r.BRoot));
+            Assert.Contains(view.FindView, r => r.PathText == "only-on-pc.jpg" && r.Item.Status == FindStatus.NotFound);
+            Assert.Contains(view.FindView, r => r.PathText == @"2025\new2.jpg" && r.Item.Locations.Contains(@"Archive\Deep\new2.jpg"));
+            Shot(win, "13d-find-folder-pair");
+
+            // a pair group with both folder pairs
+            Tab(view, "TabPairs");
+            var sg = Find<RadioButton>(view, "SubGroups");
+            sg.IsChecked = true; sg.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
+            Click(view.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "+ Pair group"));
+            var gdlg = await Dialog("New pair group");
+            gdlg.GetVisualDescendants().OfType<TextBox>().First().Text = "Weekly";
+            foreach (var cb in gdlg.GetVisualDescendants().OfType<CheckBox>()) cb.IsChecked = true;
+            Click(DialogButton(gdlg, "Save"));
+            await Until(() => DialogWindow.Open.Count == 0 && t.Presets.Count == 1, "group saved");
+            var preList = Find<ListBox>(view, "PresetList");
+            preList.SelectedItem = ((List<PresetRow>)preList.ItemsSource!).Single();
+            Click(view.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "🔍 Find copies" && b.IsEffectivelyVisible));
+            await Until(() => !view.IsBusy && view.FindView.Select(r => r.PairName).Distinct().Count() == 2, "find for group");
+            var cv = Assert.IsType<Avalonia.Collections.DataGridCollectionView>(Find<DataGrid>(view, "FindGrid").ItemsSource);
+            Assert.Equal(2, cv.Groups!.Count);
+            Assert.All(view.FindView, r => Assert.Contains(" not found · ", r.Group));
+
+            // a pair group with 2+ folder pairs: no boxes on the tab, a button opens the ignored-folders dialog
+            Assert.False(Find<TextBox>(view, "FindIgnA").IsVisible);
+            Assert.Empty(Find<StackPanel>(view, "FindIgnoreGroup").GetVisualDescendants().OfType<TextBox>());
+            var ignBtn = Find<StackPanel>(view, "FindIgnoreGroup").GetVisualDescendants().OfType<Button>().Single();
+            Assert.Equal("Ignored folders… (0)", ignBtn.Content);
+            Click(ignBtn);
+            var igd = await Dialog("Ignored folders for Find copies");
+            Assert.Contains(igd.GetVisualDescendants().OfType<TextBlock>(), tb => tb.Text == "No ignored folders yet. Add one below.");
+            igd.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "IgnPair").SelectedIndex =
+                t.Records.Where(r => t.Presets[0].RecordIds.Contains(r.Id)).ToList().FindIndex(r => r.Name == "Photos");
+            igd.GetVisualDescendants().OfType<TextBox>().Single(x => x.Name == "IgnName").Text = "2025";
+            Click(igd.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "IgnAdd"));
+            Pump();
+            Shot(igd, "13g-ignore-dialog");
+            // only the folder pair that has ignored folders is listed
+            var listed = igd.GetVisualDescendants().OfType<TextBlock>().Where(x => x.Classes.Contains("h")).Select(x => x.Text).ToList();
+            Assert.Contains("Photos", listed);
+            Assert.DoesNotContain("Docs", listed);
+            Click(DialogButton(igd, "Close"));
+            await Until(() => DialogWindow.Open.Count == 0, "ignore dialog closed");
+            Assert.Equal("Ignored folders… (1)", Find<StackPanel>(view, "FindIgnoreGroup").GetVisualDescendants().OfType<Button>().Single().Content);
+            Click(Find<Button>(view, "FindBtn"));
+            await Until(() => !view.IsBusy && view.FindView.Where(r => r.PairName == "Photos").All(r => !r.PathText.StartsWith("2025")), "group find with ignore");
+            Assert.Contains(view.FindView, r => r.PairName == "Docs"); // the other pair isn't affected
+            Assert.Contains(view.FindView, r => r.PairName == "Photos" && r.PathText == @"2024\a.jpg");
+
+            // a single folder pair keeps the two boxes on the tab, and shares Photos' lists
+            var fsb = Find<ComboBox>(view, "FindSourceBox");
+            fsb.SelectedItem = ((List<SourceOption>)fsb.ItemsSource!).First(x => x.Display == "Folder pair: Photos");
+            Pump();
+            Assert.True(Find<TextBox>(view, "FindIgnA").IsVisible);
+            Assert.Equal("2025", Find<TextBox>(view, "FindIgnA").Text);
+            Assert.False(Find<StackPanel>(view, "FindIgnoreGroup").IsVisible);
+            fsb.SelectedItem = ((List<SourceOption>)fsb.ItemsSource!).First(x => x.Kind == "preset");
+            Pump();
+            Shot(win, "13f-find-group-ignores");
+            Shot(win, "13e-find-pair-group");
+            Find<ComboBox>(view, "FindSourceBox").SelectedIndex = 0; // back to Custom for the rest of the flow
+            Pump();
+
+            // ---- history, dark theme, home
+            Tab(view, "TabHistory");
+            Pump();
+            Shot(win, "13-history");
+            Assert.True(store.LoadHistory(t.Id).Count >= 3);
+
+            McFileTracker.App.App.Instance.ApplyTheme("Dark");
+            Tab(view, "TabCompare");
+            Click(Find<ToggleButton>(view, "FSame"));
+            Pump();
+            Shot(win, "14-compare-dark");
+            win.ShowHome();
+            Pump();
+            Shot(win, "15-home-dark");
+            McFileTracker.App.App.Instance.ApplyTheme("System");
+            win.Close();
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+            try
+            {
+                var parent = Path.GetDirectoryName(root)!;
+                if (Directory.Exists(parent) && !Directory.EnumerateFileSystemEntries(parent).Any()) Directory.Delete(parent);
+            }
+            catch { }
+        }
+    }
+}

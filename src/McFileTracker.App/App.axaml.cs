@@ -1,0 +1,39 @@
+using Avalonia;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Markup.Xaml;
+using Avalonia.Styling;
+using Avalonia.Threading;
+using McFileTracker.Core;
+
+namespace McFileTracker.App;
+
+public partial class App : Application
+{
+    public static App Instance => (App)Current!;
+    public DataStore Store { get; private set; } = null!;
+    public Notifier Notifier { get; } = new();
+
+    public override void Initialize() => AvaloniaXamlLoader.Load(this);
+
+    public override void OnFrameworkInitializationCompleted()
+    {
+        Store = new DataStore();
+        ApplyTheme(Store.Settings.Theme);
+        // an error in a UI callback is logged and shown, instead of closing the app in the middle of a copy
+        Dispatcher.UIThread.UnhandledException += (_, e) =>
+        {
+            Program.LogError("UI", e.Exception);
+            e.Handled = true;
+            MainWindow.Current?.ShowToast("Something went wrong: " + e.Exception.Message, error: true);
+        };
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            desktop.MainWindow = new MainWindow();
+            desktop.Exit += (_, _) => Notifier.Dispose();
+        }
+        base.OnFrameworkInitializationCompleted();
+    }
+
+    public void ApplyTheme(string theme) =>
+        RequestedThemeVariant = theme switch { "Light" => ThemeVariant.Light, "Dark" => ThemeVariant.Dark, _ => ThemeVariant.Default };
+}

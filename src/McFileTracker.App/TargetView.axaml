@@ -1,0 +1,582 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="McFileTracker.App.TargetView">
+  <UserControl.Styles>
+    <Style Selector="TextBlock.st">
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
+    </Style>
+    <Style Selector="TextBlock.st.new"><Setter Property="Foreground" Value="{DynamicResource Ok}"/></Style>
+    <Style Selector="TextBlock.st.mod"><Setter Property="Foreground" Value="{DynamicResource Info}"/></Style>
+    <Style Selector="TextBlock.st.gone"><Setter Property="Foreground" Value="{DynamicResource Warn}"/></Style>
+    <Style Selector="TextBlock.note">
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
+    </Style>
+    <Style Selector="TextBlock.note.warn"><Setter Property="Foreground" Value="{DynamicResource Warn}"/></Style>
+    <Style Selector="TreeViewItem">
+      <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}"/>
+      <Setter Property="MinHeight" Value="26"/>
+    </Style>
+    <Style Selector="ListBoxItem">
+      <Setter Property="Padding" Value="10,7"/>
+      <Setter Property="CornerRadius" Value="6"/>
+    </Style>
+  </UserControl.Styles>
+
+  <Grid>
+    <DockPanel Margin="22,14,22,14">
+      <!-- header -->
+      <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,10">
+        <StackPanel Spacing="3">
+          <StackPanel Orientation="Horizontal" Spacing="9">
+            <Ellipse x:Name="StateDot" Classes="dot"/>
+            <TextBlock x:Name="TitleText" Classes="h2"/>
+            <Border Classes="chip"><TextBlock x:Name="KindChip"/></Border>
+          </StackPanel>
+          <TextBlock x:Name="PathText" Classes="mono muted"/>
+          <TextBlock x:Name="InfoText" Classes="small muted"/>
+        </StackPanel>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Top">
+          <Button Classes="ghost" Content="📁 Open" Click="OpenTargetClick" ToolTip.Tip="Open the target in Explorer"/>
+          <Button Classes="ghost" Content="Rename" Click="RenameClick" Tag="lock"/>
+        </StackPanel>
+      </Grid>
+
+      <Border x:Name="StateBox" DockPanel.Dock="Top" Classes="warnbox" Margin="0,0,0,10" IsVisible="False">
+        <TextBlock x:Name="StateBoxText"/>
+      </Border>
+
+      <!-- download path -->
+      <Border DockPanel.Dock="Top" Classes="card" Padding="12,9" Margin="0,0,0,12">
+        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+          <TextBlock Text="Download path" Classes="h" VerticalAlignment="Center"/>
+          <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+            <TextBlock x:Name="DownloadText" Classes="mono" TextTrimming="CharacterEllipsis"/>
+            <TextBlock x:Name="DownloadHint" Classes="small muted" TextWrapping="Wrap"
+                       Text="Restored files land here. Put files you want to back up here, then compare it with the target."/>
+          </StackPanel>
+          <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+            <Button x:Name="OpenDownloadBtn" Classes="ghost" Content="📁 Open" Click="OpenDownloadClick"/>
+            <Button x:Name="ChangeDownloadBtn" Tag="lock" Classes="accent" Content="Change…" Click="ChangeDownloadClick"/>
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <!-- tabs -->
+      <Border DockPanel.Dock="Top" Classes="seg" HorizontalAlignment="Left" Margin="0,0,0,12">
+        <StackPanel Orientation="Horizontal" Spacing="2">
+          <RadioButton x:Name="TabCompare" Classes="seg" GroupName="tabs" Content="Compare &amp; back up" IsChecked="True" Click="TabClick" ToolTip.Tip="Ctrl+1"/>
+          <RadioButton x:Name="TabFind" Classes="seg" GroupName="tabs" Content="Find copies" Click="TabClick" ToolTip.Tip="Ctrl+2"/>
+          <RadioButton x:Name="TabPairs" Classes="seg" GroupName="tabs" Content="Folder pairs" Click="TabClick" ToolTip.Tip="Ctrl+3"/>
+          <RadioButton x:Name="TabRestore" Classes="seg" GroupName="tabs" Content="Restore" Click="TabClick" ToolTip.Tip="Ctrl+4"/>
+          <RadioButton x:Name="TabDelete" Classes="seg" GroupName="tabs" Content="Delete queue" Click="TabClick" ToolTip.Tip="Ctrl+5"/>
+          <RadioButton x:Name="TabHistory" Classes="seg" GroupName="tabs" Content="History" Click="TabClick" ToolTip.Tip="Ctrl+6"/>
+          <RadioButton x:Name="TabSettings" Classes="seg" GroupName="tabs" Content="Settings" Click="TabClick" ToolTip.Tip="Ctrl+7"/>
+        </StackPanel>
+      </Border>
+
+      <Grid>
+        <!-- ================= Compare & back up ================= -->
+        <DockPanel x:Name="PanelCompare">
+          <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8" Margin="0,0,0,8">
+            <TextBlock Text="Compare" VerticalAlignment="Center" Classes="muted"/>
+            <ComboBox Grid.Column="1" x:Name="SourceBox" HorizontalAlignment="Stretch" MaxWidth="560" SelectionChanged="SourceChanged"/>
+            <Button Grid.Column="2" x:Name="CompareBtn" Tag="lock" Classes="accent" Content="⟳ Compare" Click="CompareClick" ToolTip.Tip="F5"/>
+            <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="8">
+              <Button x:Name="SearchWholeBtn" Tag="lock" Classes="ghost" Content="🔍 Search whole backup" Click="SearchWholeClick"
+                      ToolTip.Tip="Look for the New files anywhere in the target; ones already backed up in another folder get unticked"/>
+              <Button Classes="ghost" Content="Export CSV" Click="ExportClick" ToolTip.Tip="Ctrl+E"/>
+            </StackPanel>
+          </Grid>
+          <StackPanel DockPanel.Dock="Top" Spacing="6" Margin="0,0,0,8">
+            <TextBlock x:Name="CompareInfo" Classes="mono muted" TextWrapping="Wrap"/>
+            <Border x:Name="CompareWarn" Classes="warnbox" IsVisible="False"><TextBlock x:Name="CompareWarnText"/></Border>
+          </StackPanel>
+          <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8" Margin="0,0,0,8">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <ToggleButton x:Name="FNew" Classes="filter" IsChecked="True" Click="FilterClick" Content="New"/>
+              <ToggleButton x:Name="FMod" Classes="filter" IsChecked="True" Click="FilterClick" Content="Modified"/>
+              <ToggleButton x:Name="FSame" Classes="filter" Click="FilterClick" Content="Unchanged"/>
+              <ToggleButton x:Name="FGone" Classes="filter" Click="FilterClick" Content="Only in backup"/>
+            </StackPanel>
+            <ComboBox Grid.Column="2" x:Name="TypeBox" Width="130" SelectionChanged="FilterChanged"/>
+            <TextBox Grid.Column="3" x:Name="SearchBox" Width="240" Watermark="Search paths… (Ctrl+F)" TextChanged="SearchChanged"/>
+          </Grid>
+
+          <!-- totals and the backup button -->
+          <Border DockPanel.Dock="Bottom" Classes="card" Padding="12,8" Margin="0,8,0,0">
+            <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
+              <StackPanel VerticalAlignment="Center" Spacing="1">
+                <TextBlock x:Name="SelectedText" FontWeight="SemiBold"/>
+                <TextBlock x:Name="TotalsText" Classes="small muted" TextWrapping="Wrap"/>
+              </StackPanel>
+              <Button Grid.Column="1" Classes="ghost small" Content="Tick all shown" Click="TickAllClick"/>
+              <Button Grid.Column="2" Classes="ghost small" Content="Untick all" Click="UntickAllClick"/>
+              <Button Grid.Column="3" x:Name="BackupBtn" Tag="lock" Classes="go" Content="Back up ticked…" Click="BackupClick" ToolTip.Tip="Ctrl+B"/>
+            </Grid>
+          </Border>
+
+          <Grid>
+            <DataGrid x:Name="ResultsGrid" AutoGenerateColumns="False" HorizontalScrollBarVisibility="Auto" FrozenColumnCount="1" CanUserResizeColumns="True" CanUserSortColumns="True" CanUserReorderColumns="False"
+                      SelectionMode="Extended" IsReadOnly="False" HeadersVisibility="Column" Sorting="GridSorting">
+              <DataGrid.ContextMenu>
+                <ContextMenu>
+                  <MenuItem Header="Open on PC (in Explorer)" Click="CtxOpenPc"/>
+                  <MenuItem Header="Open in backup (in Explorer)" Click="CtxOpenBackup"/>
+                  <MenuItem Header="Copy path" Click="CtxCopyPath"/>
+                  <Separator/>
+                  <MenuItem Header="Tick selected" Click="CtxTick"/>
+                  <MenuItem Header="Untick selected" Click="CtxUntick"/>
+                  <Separator/>
+                  <MenuItem Header="Expand all folders" Click="CtxExpandAll"/>
+                  <MenuItem Header="Collapse all folders" Click="CtxCollapseAll"/>
+                  <Separator/>
+                  <MenuItem Header="Add PC file to delete queue" Click="CtxQueuePc" x:Name="CtxQPc" Foreground="{DynamicResource Danger}"/>
+                  <MenuItem Header="Add backup copy to delete queue" Click="CtxQueueBackup" x:Name="CtxQBk" Foreground="{DynamicResource Danger}"/>
+                  <Separator/>
+                  <MenuItem Header="Reset column widths" Click="CtxResetColumns"/>
+                </ContextMenu>
+              </DataGrid.ContextMenu>
+              <DataGrid.Columns>
+                <DataGridTemplateColumn Header="" Width="40" CanUserResize="False" CanUserSort="False">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate>
+                      <CheckBox IsVisible="{Binding CanCheck}" IsChecked="{Binding IsChecked, Mode=TwoWay}" HorizontalAlignment="Center" MinWidth="0" Padding="0"/>
+                    </DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTemplateColumn Header="Status" Width="145" MinWidth="60" SortMemberPath="Status" CanUserSort="True">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate>
+                      <TextBlock Classes="st" Classes.new="{Binding IsNewStatus}" Classes.mod="{Binding IsModifiedStatus}" Classes.gone="{Binding IsOnlyBackupStatus}"
+                                 Text="{Binding StatusText}" Margin="8,0"/>
+                    </DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTemplateColumn Header="Path" Width="360" MinWidth="80" SortMemberPath="Path" CanUserSort="True">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate>
+                      <DockPanel Margin="{Binding Indent}" VerticalAlignment="Center">
+                        <Button Classes="plain" Content="{Binding Expander}" DockPanel.Dock="Left" IsVisible="{Binding HasChildren}" Click="ExpandClick" Padding="4,0" MinWidth="0" Width="22"/>
+                        <Border DockPanel.Dock="Right" Classes="chip" IsVisible="{Binding HasFoundTag}" ToolTip.Tip="{Binding FoundElsewhere}" Margin="4,0">
+                          <TextBlock Text="{Binding FoundTag}"/>
+                        </Border>
+                        <TextBlock Text="{Binding PathText}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="4,0"/>
+                      </DockPanel>
+                    </DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTemplateColumn Header="Size" Width="95" MinWidth="50" SortMemberPath="Size" CanUserSort="True">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate>
+                      <TextBlock Text="{Binding SizeText}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="8,0"/>
+                    </DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTemplateColumn Header="PC modified" Width="150" MinWidth="60" SortMemberPath="PcDate" CanUserSort="True">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate><TextBlock Text="{Binding PcDate}" Classes="muted" VerticalAlignment="Center" Margin="8,0"/></DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTemplateColumn Header="Backup modified" Width="155" MinWidth="60" SortMemberPath="BackupDate" CanUserSort="True">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate><TextBlock Text="{Binding BackupDate}" Classes="muted" VerticalAlignment="Center" Margin="8,0"/></DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTemplateColumn Header="Folder pair" Width="130" MinWidth="60" SortMemberPath="Record" CanUserSort="True" IsVisible="False">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate><TextBlock Text="{Binding RecordName}" VerticalAlignment="Center" Margin="8,0" TextTrimming="CharacterEllipsis"/></DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTemplateColumn Header="Note" Width="270" MinWidth="60" CanUserSort="False">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate><TextBlock Classes="note" Classes.warn="{Binding NoteIsWarning}" Text="{Binding Note}" Margin="8,0" TextTrimming="CharacterEllipsis"/></DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+              </DataGrid.Columns>
+            </DataGrid>
+            <StackPanel x:Name="GridEmpty" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6" MaxWidth="460">
+              <TextBlock x:Name="GridEmptyTitle" Classes="h" HorizontalAlignment="Center" Text="Nothing compared yet"/>
+              <TextBlock x:Name="GridEmptyText" Classes="muted" TextAlignment="Center" TextWrapping="Wrap"
+                         Text="Pick what to compare above and press Compare (F5). Only what needs backing up is shown and ticked."/>
+            </StackPanel>
+          </Grid>
+        </DockPanel>
+
+                <!-- ================= Find copies ================= -->
+        <DockPanel x:Name="PanelFind" IsVisible="False">
+          <Border DockPanel.Dock="Top" Classes="card" Padding="12" Margin="0,0,0,8">
+            <StackPanel Spacing="8">
+              <TextBlock Classes="muted small" TextWrapping="Wrap"
+                         Text="Checks every file in Path A against Path B and all its subfolders, to find files already backed up somewhere else, and the ones that aren't backed up anywhere. Only reads; nothing is copied or changed."/>
+              <Grid ColumnDefinitions="140,*,Auto" RowDefinitions="Auto,Auto,Auto,Auto,Auto" ColumnSpacing="8" RowSpacing="6">
+                <TextBlock Text="Search with" VerticalAlignment="Center" Classes="muted"/>
+                <ComboBox Grid.Column="1" x:Name="FindSourceBox" HorizontalAlignment="Stretch" MaxWidth="560" SelectionChanged="FindSourceChanged"/>
+                <TextBlock Grid.Row="1" Text="Path A (on the PC)" VerticalAlignment="Center" Classes="muted"/>
+                <TextBox Grid.Row="1" Grid.Column="1" x:Name="FindA" Classes="mono" Watermark="Folder on the PC (default: the download path)"/>
+                <Button Grid.Row="1" Grid.Column="2" x:Name="FindBrowseABtn" Classes="ghost" Content="Browse…" Click="FindBrowseA"/>
+                <TextBlock Grid.Row="2" Text="Path B (in the target)" VerticalAlignment="Center" Classes="muted"/>
+                <TextBox Grid.Row="2" Grid.Column="1" x:Name="FindB" Classes="mono" Watermark="Folder inside the target (empty = the whole target)"/>
+                <Button Grid.Row="2" Grid.Column="2" x:Name="FindBrowseBBtn" Classes="ghost" Content="Browse…" Click="FindBrowseB"/>
+                <TextBlock Grid.Row="3" x:Name="FindIgnALabel" Text="Ignore in A" VerticalAlignment="Center" Classes="muted"/>
+                <TextBox Grid.Row="3" Grid.Column="1" x:Name="FindIgnA" Classes="mono" Watermark="Subfolders of Path A to skip, separated by ;  e.g.  Temp; Projects\old"/>
+                <Button Grid.Row="3" Grid.Column="2" x:Name="FindIgnABtn" Classes="ghost" Content="Add…" Click="FindIgnAddA" ToolTip.Tip="Pick a folder inside Path A to skip"/>
+                <TextBlock Grid.Row="4" x:Name="FindIgnBLabel" Text="Ignore in B" VerticalAlignment="Center" Classes="muted"/>
+                <TextBox Grid.Row="4" Grid.Column="1" x:Name="FindIgnB" Classes="mono" Watermark="Subfolders of Path B to skip, separated by ;  e.g.  _old backups; Archive\2019"/>
+                <Button Grid.Row="4" Grid.Column="2" x:Name="FindIgnBBtn" Classes="ghost" Content="Add…" Click="FindIgnAddB" ToolTip.Tip="Pick a folder inside Path B to skip"/>
+              </Grid>
+              <StackPanel x:Name="FindIgnoreGroup" Spacing="8" IsVisible="False"/>
+              <TextBlock Classes="muted small" TextWrapping="Wrap"
+                         Text="Ignore lists: a name (Temp) skips that folder at any depth; a path with \ (Projects\old) counts from Path A or B; * and ? are wildcards. Each folder pair keeps its own lists until the app closes. The folders you added in the target's Settings › Ignored folders aren't used here; the built-in ones are."/>
+              <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                <CheckBox x:Name="FindContent" Content="Also find renamed copies (compare contents: slower, reads files with matching sizes)"/>
+                <Button Grid.Column="1" Classes="ghost" Content="Export CSV" Click="FindExportClick"/>
+                <Button Grid.Column="2" x:Name="FindBtn" Tag="lock" Classes="accent" Content="🔍 Search" Click="FindClick" ToolTip.Tip="F5"/>
+              </Grid>
+            </StackPanel>
+          </Border>
+          <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" Margin="0,0,0,8">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <ToggleButton x:Name="FfMissing" Classes="filter" IsChecked="True" Click="FindFilterClick" Content="Not found"/>
+              <ToggleButton x:Name="FfSimilar" Classes="filter" IsChecked="True" Click="FindFilterClick" Content="Similar"/>
+              <ToggleButton x:Name="FfElsewhere" Classes="filter" IsChecked="True" Click="FindFilterClick" Content="Found elsewhere"/>
+              <ToggleButton x:Name="FfSame" Classes="filter" Click="FindFilterClick" Content="Same place"/>
+            </StackPanel>
+            <TextBox Grid.Column="2" x:Name="FindSearch" Width="240" Watermark="Search paths…" TextChanged="FindSearchChanged"/>
+          </Grid>
+          <Border DockPanel.Dock="Bottom" Classes="card" Padding="12,8" Margin="0,8,0,0">
+            <TextBlock x:Name="FindTotals" Classes="small muted" TextWrapping="Wrap" Text="Search first."/>
+          </Border>
+          <Grid>
+            <DataGrid x:Name="FindGrid" AutoGenerateColumns="False" HorizontalScrollBarVisibility="Auto" CanUserResizeColumns="True" CanUserSortColumns="False"
+                      SelectionMode="Extended" IsReadOnly="True" HeadersVisibility="Column">
+              <DataGrid.ContextMenu>
+                <ContextMenu>
+                  <MenuItem Header="Open on PC (in Explorer)" Click="FindCtxOpenPc"/>
+                  <MenuItem Header="Open found copy (in Explorer)" Click="FindCtxOpenFound"/>
+                  <MenuItem Header="Copy path" Click="FindCtxCopy"/>
+                  <Separator/>
+                  <MenuItem Header="Add PC file to delete queue" Click="FindQueuePc" x:Name="FindQPc" Foreground="{DynamicResource Danger}"/>
+                  <MenuItem Header="Add backup copy to delete queue" Click="FindQueueBackup" x:Name="FindQBk" Foreground="{DynamicResource Danger}"/>
+                </ContextMenu>
+              </DataGrid.ContextMenu>
+              <DataGrid.Columns>
+                <DataGridTemplateColumn Header="Status" Width="150" MinWidth="60">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate>
+                      <TextBlock Classes="st" Classes.new="{Binding IsFound}" Classes.mod="{Binding IsSamePlace}" Classes.gone="{Binding IsMissingOrSimilar}" Text="{Binding StatusText}" Margin="8,0"/>
+                    </DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTemplateColumn Header="File in Path A" Width="380" MinWidth="80">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate><TextBlock Text="{Binding PathText}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="8,0"/></DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTemplateColumn Header="Size" Width="95" MinWidth="50">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate><TextBlock Text="{Binding SizeText}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="8,0"/></DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTemplateColumn Header="Found at (in Path B)" Width="420" MinWidth="80">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate><TextBlock Text="{Binding FoundAt}" ToolTip.Tip="{Binding AllLocations}" Classes="muted" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="8,0"/></DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+              </DataGrid.Columns>
+            </DataGrid>
+            <TextBlock x:Name="FindEmpty" Classes="muted" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="460"
+                       Text="Pick Path A and Path B above and press Search (F5)."/>
+          </Grid>
+        </DockPanel>
+
+        <!-- ================= Folder pairs (sub-tabs: folder pairs, pair groups) ================= -->
+        <DockPanel x:Name="PanelPairs" IsVisible="False">
+        <Border DockPanel.Dock="Top" Classes="seg" HorizontalAlignment="Left" Margin="0,0,0,10">
+          <StackPanel Orientation="Horizontal" Spacing="2">
+            <RadioButton x:Name="SubPairs" Classes="seg small" GroupName="pairsub" Content="Folder pairs" IsChecked="True" Click="PairsSubClick"/>
+            <RadioButton x:Name="SubGroups" Classes="seg small" GroupName="pairsub" Content="Pair groups" Click="PairsSubClick"/>
+          </StackPanel>
+        </Border>
+        <Grid>
+        <DockPanel x:Name="PanelRecords">
+          <StackPanel DockPanel.Dock="Top" Spacing="8" Margin="0,0,0,8">
+            <TextBlock Classes="muted" TextWrapping="Wrap"
+                       Text="A folder pair links a folder on your PC with a folder in this target. Compare one from here, or pick it in the Compare tab."/>
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <Button Classes="accent" Content="+ Folder pair" Click="AddRecordClick" Tag="lock"/>
+              <Button Classes="ghost" Content="Edit" Click="EditRecordClick" Tag="lock"/>
+              <Button Classes="ghost danger" Content="Delete" Click="DeleteRecordClick" Tag="lock"/>
+              <Button Classes="go" Content="Compare selected" Click="CompareRecordClick" Tag="lock"/>
+              <Button Classes="ghost" Content="🔍 Find copies" Click="FindRecordClick" Tag="lock" ToolTip.Tip="Look for the folder pair's PC files in its folder in the target and all its subfolders"/>
+            </StackPanel>
+          </StackPanel>
+          <Border Classes="card" Padding="4">
+            <Grid>
+              <ListBox x:Name="RecordList" DoubleTapped="CompareRecordClick">
+                <ListBox.ItemTemplate>
+                  <DataTemplate>
+                    <StackPanel Spacing="2">
+                      <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
+                      <TextBlock Text="{Binding Line}" Classes="mono muted" TextTrimming="CharacterEllipsis"/>
+                      <TextBlock Text="{Binding Warning}" IsVisible="{Binding HasWarning}" Classes="small warn"/>
+                    </StackPanel>
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
+              <TextBlock x:Name="RecordsEmpty" Classes="muted" Text="No folder pairs yet. Add one with + Folder pair." HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Grid>
+          </Border>
+        </DockPanel>
+
+        <DockPanel x:Name="PanelPresets" IsVisible="False">
+          <StackPanel DockPanel.Dock="Top" Spacing="8" Margin="0,0,0,8">
+            <TextBlock Classes="muted" TextWrapping="Wrap" Text="A pair group is a set of folder pairs compared and backed up together."/>
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <Button Classes="accent" Content="+ Pair group" Click="AddPresetClick" Tag="lock"/>
+              <Button Classes="ghost" Content="Edit" Click="EditPresetClick" Tag="lock"/>
+              <Button Classes="ghost danger" Content="Delete" Click="DeletePresetClick" Tag="lock"/>
+              <Button Classes="go" Content="Compare selected" Click="ComparePresetClick" Tag="lock"/>
+              <Button Classes="ghost" Content="🔍 Find copies" Click="FindPresetClick" Tag="lock" ToolTip.Tip="Find copies for every folder pair in the group"/>
+            </StackPanel>
+          </StackPanel>
+          <Border Classes="card" Padding="4">
+            <Grid>
+              <ListBox x:Name="PresetList" DoubleTapped="ComparePresetClick">
+                <ListBox.ItemTemplate>
+                  <DataTemplate>
+                    <StackPanel Spacing="2">
+                      <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
+                      <TextBlock Text="{Binding Line}" Classes="muted small" TextWrapping="Wrap"/>
+                    </StackPanel>
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
+              <TextBlock x:Name="PresetsEmpty" Classes="muted" Text="No pair groups yet. Add folder pairs first, then group them with + Pair group." HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Grid>
+          </Border>
+        </DockPanel>
+        </Grid>
+        </DockPanel>
+
+        <!-- ================= Restore ================= -->
+        <Grid x:Name="PanelRestore" IsVisible="False" ColumnDefinitions="3*,2*" ColumnSpacing="12">
+          <Border Classes="card" ClipToBounds="True">
+            <DockPanel>
+              <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Background="{DynamicResource Panel2}">
+                <TextBlock Classes="h" Text="Backup contents" Margin="12,8"/>
+                <Button Grid.Column="1" Classes="plain small" Content="↻ Reload" Click="ReloadTreeClick" Tag="lock" Margin="6,0"/>
+              </Grid>
+              <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" ColumnSpacing="6" Margin="8,8,8,2">
+                <TextBox x:Name="RestorePathBox" Classes="mono" Watermark="Go to a folder: e.g. Projects\Client\2024  (Enter)" KeyDown="RestorePathKeyDown"/>
+                <Button Grid.Column="1" Classes="ghost" Content="Go" Click="RestorePathGoClick" ToolTip.Tip="Open the tree down to this folder or file"/>
+              </Grid>
+              <Grid>
+                <TreeView x:Name="Tree" Margin="4" SelectionChanged="TreeSelectionChanged">
+                  <TreeView.ItemTemplate>
+                    <TreeDataTemplate ItemsSource="{Binding Children}">
+                      <StackPanel Orientation="Horizontal" Spacing="6">
+                        <CheckBox IsChecked="{Binding IsChecked, Mode=TwoWay}" IsVisible="{Binding IsReal}" MinWidth="0" Padding="0"/>
+                        <TextBlock Text="{Binding Icon}" VerticalAlignment="Center" IsVisible="{Binding IsReal}"/>
+                        <TextBlock Text="{Binding Name}" VerticalAlignment="Center"/>
+                        <TextBlock Text="{Binding SizeText}" Classes="muted small" VerticalAlignment="Center"/>
+                      </StackPanel>
+                    </TreeDataTemplate>
+                  </TreeView.ItemTemplate>
+                </TreeView>
+                <TextBlock x:Name="TreeEmpty" Classes="muted" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="360" TextAlignment="Center"/>
+              </Grid>
+            </DockPanel>
+          </Border>
+          <Border Grid.Column="1" Classes="card" Padding="14">
+            <DockPanel>
+              <StackPanel DockPanel.Dock="Top" Spacing="8">
+                <TextBlock Classes="h" Text="Restore ticked files"/>
+                <TextBlock Classes="muted small" TextWrapping="Wrap"
+                           Text="Only the ticked files are copied to the download path, each with just the folders leading to it. The backup is only read, never changed."/>
+                <TextBlock Classes="muted" Text="If a file already exists in the download path"/>
+                <StackPanel Spacing="2">
+                  <RadioButton x:Name="ConflictSkip" GroupName="conflict" Content="Skip it (keep the one on the PC)" IsChecked="True"/>
+                  <RadioButton x:Name="ConflictBoth" GroupName="conflict" Content="Keep both (the restored copy gets a new name)"/>
+                  <RadioButton x:Name="ConflictAsk" GroupName="conflict" Content="Ask me for each one"/>
+                </StackPanel>
+                <TextBlock x:Name="RestoreSelText" FontWeight="SemiBold" Margin="0,6,0,0"/>
+              </StackPanel>
+              <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" Margin="0,10,0,0">
+                <Button x:Name="FoldersBtn" Tag="lock" Classes="ghost" Content="Create folders only…" Click="CreateFoldersClick"
+                        ToolTip.Tip="Create the ticked folders' paths (and ticked files' folders) in the download path, without any files"/>
+                <Button x:Name="RestoreBtn" Tag="lock" Classes="go" Content="Restore ticked…" Click="RestoreClick" ToolTip.Tip="Ctrl+R"/>
+              </StackPanel>
+              <Border Background="{DynamicResource Panel2}" CornerRadius="6" Padding="8,6" Margin="0,8,0,0">
+                <ScrollViewer>
+                  <TextBlock x:Name="RestoreSelList" Classes="mono" TextWrapping="Wrap"/>
+                </ScrollViewer>
+              </Border>
+            </DockPanel>
+          </Border>
+        </Grid>
+
+        <!-- ================= Delete queue ================= -->
+        <DockPanel x:Name="PanelDelete" IsVisible="False">
+          <StackPanel DockPanel.Dock="Top" Spacing="8" Margin="0,0,0,8">
+            <TextBlock Classes="muted" TextWrapping="Wrap"
+                       Text="Files and folders added from the Compare or Find copies results (right-click › Add … to delete queue). Nothing is deleted until you press Delete and confirm. Each item is checked again first: if it changed since you added it, it's skipped."/>
+            <Grid ColumnDefinitions="Auto,*,Auto">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <Button Classes="ghost" Content="Remove from queue" Click="DqRemoveClick" Tag="lock"/>
+                <Button Classes="ghost" Content="Clear queue" Click="DqClearClick" Tag="lock"/>
+                <Button Classes="ghost" Content="📁 Open in Explorer" Click="DqOpenClick"/>
+              </StackPanel>
+              <Button Grid.Column="2" x:Name="DqDeleteBtn" Tag="lock" Classes="dangersolid" Content="🗑 Delete…" Click="DqDeleteClick"/>
+            </Grid>
+          </StackPanel>
+          <Border DockPanel.Dock="Bottom" Classes="card" Padding="12,8" Margin="0,8,0,0">
+            <TextBlock x:Name="DqTotals" Classes="small muted" TextWrapping="Wrap"/>
+          </Border>
+          <Grid>
+            <DataGrid x:Name="DqGrid" AutoGenerateColumns="False" HorizontalScrollBarVisibility="Auto" CanUserResizeColumns="True" CanUserSortColumns="False"
+                      SelectionMode="Extended" IsReadOnly="True" HeadersVisibility="Column">
+              <DataGrid.ContextMenu>
+                <ContextMenu>
+                  <MenuItem Header="Remove from queue" Click="DqRemoveClick" x:Name="DqCtxRemove"/>
+                  <MenuItem Header="Open in Explorer" Click="DqOpenClick"/>
+                </ContextMenu>
+              </DataGrid.ContextMenu>
+              <DataGrid.Columns>
+                <DataGridTemplateColumn Header="Where" Width="90" MinWidth="50">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate><TextBlock Text="{Binding Where}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="8,0"/></DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTemplateColumn Header="Path" Width="460" MinWidth="80">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate><TextBlock Text="{Binding PathText}" ToolTip.Tip="{Binding FullPathText}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="8,0"/></DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTemplateColumn Header="Size" Width="140" MinWidth="50">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate><TextBlock Text="{Binding SizeText}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="8,0"/></DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTemplateColumn Header="Deleted to" Width="130" MinWidth="50">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate><TextBlock Classes="note" Classes.warn="{Binding IsPermanent}" Text="{Binding Method}" Margin="8,0"/></DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTemplateColumn Header="Note" Width="360" MinWidth="60">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate><TextBlock Classes="note" Classes.warn="{Binding IsRisky}" Text="{Binding Note}" ToolTip.Tip="{Binding Note}" TextTrimming="CharacterEllipsis" Margin="8,0"/></DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+              </DataGrid.Columns>
+            </DataGrid>
+            <TextBlock x:Name="DqEmpty" Classes="muted" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="460"
+                       Text="The delete queue is empty. Right-click files in the Compare or Find copies results to add them."/>
+          </Grid>
+        </DockPanel>
+
+        <!-- ================= History ================= -->
+        <Grid x:Name="PanelHistory" IsVisible="False" ColumnDefinitions="2*,3*" ColumnSpacing="12">
+          <Border Classes="card" Padding="4">
+            <DockPanel>
+              <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="8,4">
+                <TextBlock Classes="muted small" Text="Newest first. Backups, restores, compares and copies into the download path." VerticalAlignment="Center" TextWrapping="Wrap"/>
+                <Button Grid.Column="1" Classes="plain small danger" Content="Clear history" Click="ClearHistoryClick" Tag="lock"/>
+              </Grid>
+              <Grid>
+                <ListBox x:Name="HistoryList" SelectionChanged="HistorySelected">
+                  <ListBox.ItemTemplate>
+                    <DataTemplate>
+                      <StackPanel Spacing="1">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                          <TextBlock Text="{Binding Kind}" FontWeight="SemiBold"/>
+                          <TextBlock Text="{Binding When}" Classes="muted small" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <TextBlock Text="{Binding Title}" Classes="small" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Text="{Binding Summary}" Classes="muted small" TextWrapping="Wrap"/>
+                      </StackPanel>
+                    </DataTemplate>
+                  </ListBox.ItemTemplate>
+                </ListBox>
+                <TextBlock x:Name="HistoryEmpty" Classes="muted" Text="Nothing yet." HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              </Grid>
+            </DockPanel>
+          </Border>
+          <Border Grid.Column="1" Classes="card" ClipToBounds="True">
+            <DockPanel>
+              <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Background="{DynamicResource Panel2}">
+                <TextBlock x:Name="HistoryTitle" Classes="h" Text="Details" Margin="12,8" TextTrimming="CharacterEllipsis"/>
+                <Button Grid.Column="1" x:Name="OpenLogBtn" Classes="plain small" Content="Open log file" Click="OpenLogClick" Margin="6,0" IsVisible="False"/>
+              </Grid>
+              <Border Background="{DynamicResource CodeBg}">
+                <ScrollViewer HorizontalScrollBarVisibility="Auto">
+                  <SelectableTextBlock x:Name="HistoryDetail" Margin="12,8" FontFamily="Cascadia Mono,Consolas,monospace" FontSize="12" Foreground="{DynamicResource CodeText}"/>
+                </ScrollViewer>
+              </Border>
+            </DockPanel>
+          </Border>
+        </Grid>
+
+        <!-- ================= Settings ================= -->
+        <ScrollViewer x:Name="PanelSettings" IsVisible="False">
+          <StackPanel x:Name="SettingsBody" Spacing="12" MaxWidth="820" HorizontalAlignment="Left">
+            <Border Classes="card" Padding="14">
+              <StackPanel Spacing="8">
+                <TextBlock Classes="h" Text="Large video limit"/>
+                <TextBlock Classes="muted" TextWrapping="Wrap"
+                           Text="When a video in the backup changed and its old version is bigger than this, you're asked after copying whether to delete the old version or keep it in _versions. Nothing is deleted unless you choose it. Video types: .mp4 .mkv .mov .avi .wmv .m4v .webm .ts .flv"/>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <NumericUpDown x:Name="VideoLimitBox" Minimum="1" Maximum="1000000" Increment="10" FormatString="0" Width="160"/>
+                  <TextBlock Text="MB" VerticalAlignment="Center"/>
+                  <Button Classes="accent" Content="Save" Click="SaveVideoLimitClick"/>
+                  <Button Classes="ghost" Content="Reset to 200 MB" Click="ResetVideoLimitClick"/>
+                </StackPanel>
+              </StackPanel>
+            </Border>
+            <Border Classes="card" Padding="14">
+              <StackPanel Spacing="8">
+                <TextBlock Classes="h" Text="Ignored folders"/>
+                <TextBlock Classes="muted" TextWrapping="Wrap"
+                           Text="Left out on both sides when comparing, backing up and restoring with this target. A name (e.g. node_modules) matches that folder anywhere; a path with \ (e.g. Projects\old) matches from the compared folder. * and ? work as wildcards."/>
+                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                  <TextBox x:Name="IgnoreBox" Watermark="Folder name or path, e.g. node_modules"/>
+                  <Button Grid.Column="1" Classes="accent" Content="Add" Click="AddIgnoreClick"/>
+                  <Button Grid.Column="2" Classes="ghost" Content="Browse…" Click="BrowseIgnoreClick" ToolTip.Tip="Pick a folder; its name is added"/>
+                </Grid>
+                <Border x:Name="IgnoreErr" Classes="errbox" IsVisible="False"><TextBlock x:Name="IgnoreErrText"/></Border>
+                <TextBlock Classes="muted small" Text="Yours"/>
+                <StackPanel x:Name="IgnoreUserList" Spacing="4"/>
+                <TextBlock Classes="muted small" Text="Built in (always ignored)" Margin="0,6,0,0"/>
+                <StackPanel x:Name="IgnoreDefaultList" Spacing="2"/>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+      </Grid>
+    </DockPanel>
+
+    <!-- progress over the page while scanning or copying -->
+    <Border x:Name="Overlay" IsVisible="False" Background="{DynamicResource Backdrop}">
+      <Border Classes="card" Padding="22,18" Width="560" HorizontalAlignment="Center" VerticalAlignment="Center">
+        <StackPanel Spacing="10">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock x:Name="OvTitle" Classes="h" FontSize="16" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+            <Button Grid.Column="1" x:Name="OvMin" Classes="plain" Content="_" FontSize="16" FontWeight="Bold" Padding="10,0,10,6" Margin="8,-6,-10,0"
+                    VerticalAlignment="Top" Click="MinimizeClick" ToolTip.Tip="Minimize: keep working in the app while this runs"/>
+          </Grid>
+          <TextBlock x:Name="OvFile" Classes="mono muted" TextTrimming="CharacterEllipsis"/>
+          <ProgressBar x:Name="OvBar" Minimum="0" Maximum="100" Height="8" MinHeight="8"/>
+          <TextBlock x:Name="OvStats" Classes="small"/>
+          <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+            <Button x:Name="OvPause" Classes="ghost" Content="Pause" Click="PauseClick"/>
+            <Button x:Name="OvCancel" Classes="ghost danger" Content="Cancel" Click="CancelClick"/>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </Border>
+  </Grid>
+</UserControl>

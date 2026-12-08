@@ -1,0 +1,104 @@
+# MC File Tracker Manager
+
+A Windows desktop app for backing up files from your PC to an external drive. It compares a PC folder with a backup folder and shows only what needs backing up: **new**, **new folders** and **modified** files. It can also restore just the files you need. It's a simple, SVN-like tracker, not full version control.
+
+## Safety rules
+
+- **Nothing in a backup is deleted or overwritten by the app on its own.**
+  - When a file changed, its old version is moved to `_versions\` in the target, named with the old file's date.
+  - The one exception is old versions of large videos (see below). Even those are deleted only when you choose it, and you confirm again.
+- **Copies are safe.** Each file is copied to a temporary name (`*.mcft-tmp`), flushed to disk, checked (and by default read back and compared), and only then given its real name. If you unplug the drive or cancel, nothing is left half-copied.
+- **Files only in the backup** (deleted from the PC) are shown and never cleaned up by the app. You can delete files yourself through the delete queue, always after confirming.
+- **Restores only read the backup.** Existing files on the PC are never overwritten: you choose Skip, Keep both, or Ask.
+- **Free space is checked** before every copy.
+- **Folders can't be nested.** The download path can't be inside the target, or the other way round.
+- **Same-drive warning:** you're warned when the PC folder and the backup are on the same drive.
+- **Drives are recognised by their volume serial number,** not the drive letter.
+- **Symlinks, junctions and OneDrive online-only files are skipped,** so a scan never loops or downloads.
+- **Logs:** every run is logged in `_MCFileTracker\logs\` on the target and in the app's history.
+
+## How it's organised
+
+- **Targets (home screen):** your backup destinations, either a whole drive or a folder on one. Each card shows the format (NTFS/exFAT), free space, connection state and last backup.
+- **Export / import:** on the targets screen. Pick which targets go into a `.json` file. It holds their settings: drive, download path, folder pairs, pair groups, ignored folders and video limit. It doesn't hold history or files. On import you pick which targets to add. For one that's already in the app you choose Skip (the default) or Replace its settings; its history is kept. PC folders that don't exist on this PC are kept and marked so you can pick them again. Import never touches any drive.
+- **Inside a target:**
+  - **Download path:** this target's own PC folder. Restored files land here. You also stage files here to back them up, by copying them in yourself or dropping them on the window.
+  - **Compare & back up:** compare the download path with the target root, or a folder pair, or a pair group. Empty folders are ignored. New folders show as one collapsible row. Unchanged files and files only in the backup are hidden until you turn them on.
+  - **Find copies:** checks every file in Path A (a PC folder) against Path B (a folder in the target, or the whole target) and all its subfolders. It shows which files are **not found** anywhere, which are **similar** (same name, different size), which were **found elsewhere** (in another folder), and which are in the **same place**. With the content option, renamed copies are found too. It only reads; `_versions` doesn't count as a copy. **Search with** picks Custom (your own Path A / Path B), a folder pair (its PC folder against its folder in the target and all its subfolders), or a pair group (each folder pair in its own collapsible section, with its counts in the header). The Folder pairs tab also has a **Find copies** button for the selected folder pair or pair group. **Ignore in A / Ignore in B** skip subfolders for one search (`;`-separated, same rules as Ignored folders). Each folder pair has its own lists. For Custom and a single folder pair, the two boxes are on the tab. For a pair group with 2 or more folder pairs, an **Ignored folders… (n)** button opens a dialog instead. It lists the folder pairs that have ignored folders (each entry with ✕ to remove it), and **+ Add ignored folder** lets you choose the folder pair, A or B, and a folder (Browse… or a typed name). They aren't saved and are cleared when the app closes. Find copies uses the built-in ignores but not the folders you added in the target's Settings.
+  - **Search whole backup** (Compare tab): looks for the New files anywhere in the target. Ones already backed up in another folder are unticked and tagged "in backup elsewhere".
+  - **Folder pairs** tab, with two sub-tabs:
+    - **Folder pairs:** a PC folder ↔ a folder in the target.
+    - **Pair groups:** named sets of folder pairs compared and backed up together.
+  - **Restore:** tick files or folders in the backup. Only those are copied, each with just the folders leading to it.
+  - **Go to a folder** (Restore tab): type a path inside the target (e.g. `Projects\Client\2024`, `/` works too, or a full path on this target) and press Enter or **Go**. The tree opens down to it and selects it, without ticking it. Clicking a folder or file in the tree shows its path in the box.
+  - **Create folders only** (Restore tab): builds just the folder path from the target root down to each ticked folder (for a ticked file, down to its folder) in the download path. No files are copied, folders inside the ticked one aren't created, and existing folders are left as they are.
+  - **Delete queue:** right-click results in Compare or Find copies › the red "Add PC file to delete queue" or "Add backup copy to delete queue". Queued items can be removed again. **Delete…** asks for confirmation and lists every item. Items that are the only known copy, or that would be deleted permanently (drives without a Recycle Bin), are marked in red, and you must tick "I understand" first. Each item is checked again before deleting: anything changed since it was queued is skipped. Deleted items go to the Recycle Bin where the drive has one. Empty folders left behind are kept, and every delete is logged in History.
+  - **History:** every compare, backup, restore and copy-in, with its log.
+  - **Settings:** this target's ignored folders and large-video limit.
+
+### Large videos
+
+Video types: `.mp4 .mkv .mov .avi .wmv .m4v .webm .ts .flv`. The limit is set per target (200 MB by default), and changing it asks you to confirm.
+
+When a video changed and its old version in the backup is bigger than the limit:
+
+1. The new version is copied and checked first. The old one stays untouched.
+2. A review lists these videos. For each you choose **Keep old** (moved to `_versions\`, the default) or **Delete old**.
+3. Deleting asks for one more confirmation.
+4. If you cancel the review, the backup stays exactly as it was.
+
+### Ignored folders
+
+Built-in rules (always on): `$RECYCLE.BIN`, `System Volume Information`, `found.000`, `Thumbs.db`, `desktop.ini`, `.DS_Store`, and the app's own files.
+
+Your own rules are per target:
+- A name such as `node_modules` matches that folder anywhere.
+- A path such as `Projects\old` matches from the compared folder.
+- `*` and `?` work as wildcards.
+
+## Quality of life
+
+- Drag and drop files onto the window to copy them into the download path.
+- Search, type filter and status filters.
+- Tick or untick individual files before backing up.
+- A totals bar shows what's ticked.
+- Pause, resume and cancel, with speed and time left.
+- **Minimize the progress** with the **_** button (upper right of the progress box). It shrinks to a bar at the bottom of the window (Pause, Cancel, **Show**), and the app's taskbar button fills as it goes (yellow while paused). While it runs you can look around (tabs, filters, search, History, the targets page), but nothing that starts another task or changes a target works until it finishes. A question during the task brings the progress back; when it finishes, its target page comes back with the results.
+- Right-click a row: open on the PC, open in the backup, copy the path.
+- Drives are detected automatically when plugged in.
+- Export results to CSV.
+- Light, dark and system themes.
+- Windows notifications when long tasks finish.
+- The window size, position, column widths and sort order are remembered.
+
+### Hotkeys
+
+| Keys | Action |
+|---|---|
+| F5 | Compare / search / reload the current tab, or refresh drives |
+| Ctrl+F | Search results |
+| Ctrl+B | Back up ticked files |
+| Ctrl+R | Restore ticked files |
+| Ctrl+E | Export CSV |
+| Space | Tick / untick selected rows |
+| Ctrl+1 … Ctrl+7 | Switch tabs |
+| Alt+← or Backspace | Back to targets |
+| Ctrl+, | Settings |
+| F1 | Hotkey list |
+
+## Build and run
+
+You need the .NET 8 SDK or newer.
+
+- `build.cmd` builds `dist\MCFileTracker.exe`, one self-contained file.
+- `dotnet run --project src\McFileTracker.App` runs it straight from source.
+- `dotnet test` runs the tests. They use only generated files in temporary folders and delete them afterwards. The UI test drives the real windows headlessly. Set `MCFT_SHOTS` to a folder to save its screenshots.
+
+App data (targets, history, logs) is stored in `%APPDATA%\MCFileTracker`. Set `MCFT_DATA_DIR` to use another folder.
+
+## Project layout
+
+- `src/McFileTracker.Core`: scanning, comparing, backup, restore, storage. No UI.
+- `src/McFileTracker.App`: the Avalonia desktop app, styled after MC Dev Hub.
+- `tests/`: core tests and the headless UI flow test.
+- `QUEUE.md`: features parked for later.

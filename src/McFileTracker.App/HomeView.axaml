@@ -1,0 +1,35 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="McFileTracker.App.HomeView">
+  <ScrollViewer>
+    <StackPanel Margin="22,18" Spacing="16">
+      <Grid ColumnDefinitions="*,Auto">
+        <StackPanel Spacing="2">
+          <TextBlock Classes="h2" Text="Backup targets"/>
+          <TextBlock Classes="muted" Text="Drives and folders you back up to. Open one to compare, back up and restore."/>
+        </StackPanel>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+          <Button Classes="ghost" Content="↻ Refresh" Click="RefreshClick" ToolTip.Tip="F5"/>
+          <Button Classes="ghost" Content="⇩ Import…" Click="ImportClick" ToolTip.Tip="Add targets and their settings from an export file"/>
+          <Button Classes="ghost" Content="⇧ Export…" Click="ExportClick" ToolTip.Tip="Save chosen targets and their settings to a file"/>
+          <Button Classes="accent" Content="+ Add drive" Click="AddDriveClick"/>
+          <Button Classes="accent" Content="+ Add folder" Click="AddFolderClick"/>
+        </StackPanel>
+      </Grid>
+
+      <Border x:Name="Empty" Classes="card" Padding="28" IsVisible="False" HorizontalAlignment="Center" MaxWidth="560">
+        <StackPanel Spacing="10">
+          <TextBlock Classes="h" FontSize="16" Text="Add your first backup target" HorizontalAlignment="Center"/>
+          <TextBlock Classes="muted" TextWrapping="Wrap" TextAlignment="Center"
+                     Text="A target is where backups go: a whole drive (e.g. your external SSD) or one folder on a drive. The app finds it again even if Windows gives the drive another letter."/>
+          <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,6,0,0">
+            <Button Classes="accent" Content="+ Add drive" Click="AddDriveClick"/>
+            <Button Classes="ghost" Content="+ Add folder" Click="AddFolderClick"/>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+
+      <WrapPanel x:Name="Cards" Orientation="Horizontal"/>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

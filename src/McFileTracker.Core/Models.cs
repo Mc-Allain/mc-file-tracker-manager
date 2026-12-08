@@ -1,0 +1,147 @@
+using System.Text.Json.Serialization;
+
+namespace McFileTracker.Core;
+
+public enum TargetKind { Drive, Folder }
+
+/// <summary>A backup destination: a whole drive, or one folder on a drive. Found again by its volume serial number,
+/// so it keeps working when Windows gives the drive another letter.</summary>
+public sealed class Target
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Label { get; set; } = "";
+    public TargetKind Kind { get; set; }
+    /// <summary>Volume serial number (hex) of the drive the target lives on.</summary>
+    public string VolumeSerial { get; set; } = "";
+    /// <summary>Path inside the drive, without the drive letter ("" = drive root). Example: "Backups\Work".</summary>
+    public string PathInVolume { get; set; } = "";
+    /// <summary>Last known full path, shown when the drive isn't connected.</summary>
+    public string LastKnownPath { get; set; } = "";
+    /// <summary>The PC folder files are restored into and staged in for backup. Empty until chosen.</summary>
+    public string DownloadPath { get; set; } = "";
+    /// <summary>Folders the user chose to ignore for this target (names, relative paths, wildcards * and ?).</summary>
+    public List<string> IgnoredFolders { get; set; } = new();
+    /// <summary>Old versions of videos larger than this (in MB) can be deleted instead of kept, after the user confirms.</summary>
+    public double VideoLimitMb { get; set; } = 200;
+    public List<Record> Records { get; set; } = new();
+    public List<Preset> Presets { get; set; } = new();
+    public DateTime? LastBackupUtc { get; set; }
+    public DateTime AddedUtc { get; set; } = DateTime.UtcNow;
+    /// <summary>Files and folders waiting to be deleted after the user confirms.</summary>
+    public List<DeleteEntry> DeleteQueue { get; set; } = new();
+}
+
+public enum DeleteSide { Pc, Backup }
+
+/// <summary>A file or folder in the delete queue. Backup-side paths are stored relative to the target root, so they
+/// still point to the right place when the drive gets another letter.</summary>
+public sealed class DeleteEntry
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public DeleteSide Side { get; set; }
+    /// <summary>PC side: the full path. Backup side: the path relative to the target root.</summary>
+    public string Path { get; set; } = "";
+    public bool IsFolder { get; set; }
+    public long Size { get; set; }
+    public int FileCount { get; set; } = 1;
+    /// <summary>File's last-write time when queued; it's checked again before deleting.</summary>
+    public DateTime? LastWriteUtc { get; set; }
+    /// <summary>No other copy of this (version of the) file is known: deleting it may lose it.</summary>
+    public bool OnlyCopy { get; set; }
+    public string OnlyCopyReason { get; set; } = "";
+    public string AddedFrom { get; set; } = "";
+    public DateTime AddedUtc { get; set; } = DateTime.UtcNow;
+    /// <summary>Why it wasn't deleted last time (kept in the queue).</summary>
+    public string? LastProblem { get; set; }
+}
+
+/// <summary>A folder pair: a folder on the PC compared with a folder inside the target.</summary>
+public sealed class Record
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Name { get; set; } = "";
+    public string PcFolder { get; set; } = "";
+    /// <summary>Folder inside the target, relative to the target root ("" = the root itself).</summary>
+    public string TargetSubPath { get; set; } = "";
+}
+
+/// <summary>A named set of records that can be compared and backed up together.</summary>
+public sealed class Preset
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Name { get; set; } = "";
+    public List<string> RecordIds { get; set; } = new();
+}
+
+public enum HistoryKind { Compare, Backup, Restore, Stage, Delete }
+
+public sealed class HistoryEntry
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public DateTime TimeUtc { get; set; } = DateTime.UtcNow;
+    public HistoryKind Kind { get; set; }
+    public string Title { get; set; } = "";
+    public string Summary { get; set; } = "";
+    public int Files { get; set; }
+    public long Bytes { get; set; }
+    public int Errors { get; set; }
+    public bool Cancelled { get; set; }
+    public string? LogFile { get; set; }
+    /// <summary>The first lines of the run's log, shown in the History tab.</summary>
+    public List<string> Details { get; set; } = new();
+}
+
+public sealed class AppSettings
+{
+    public string Theme { get; set; } = "System";
+    public bool VerifyCopies { get; set; } = true;
+    public bool Notifications { get; set; } = true;
+    public double WindowWidth { get; set; } = 1280;
+    public double WindowHeight { get; set; } = 820;
+    public int? WindowX { get; set; }
+    public int? WindowY { get; set; }
+    public bool WindowMaximized { get; set; }
+    public Dictionary<string, double> ColumnWidths { get; set; } = new();
+    public string SortColumn { get; set; } = "Path";
+    public bool SortDescending { get; set; }
+}
+
+public enum ItemStatus
+{
+    New,
+    NewFolder,
+    Modified,
+    Unchanged,
+    OnlyInBackup,
+    OnlyInBackupFolder,
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum ConflictPolicy { Skip, KeepBoth, Ask }
+
+public static class VideoTypes
+{
+    public static readonly string[] Extensions = { ".mp4", ".mkv", ".mov", ".avi", ".wmv", ".m4v", ".webm", ".ts", ".flv" };
+    public static bool IsVideo(string path) => Extensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
+}
+
+public static class FileTypes
+{
+    public static readonly (string Name, string[] Ext)[] Groups =
+    {
+        ("Images", new[] { ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".heic", ".tif", ".tiff", ".raw", ".cr2", ".nef", ".arw", ".dng", ".svg", ".ico", ".psd" }),
+        ("Videos", VideoTypes.Extensions),
+        ("Audio", new[] { ".mp3", ".wav", ".flac", ".aac", ".ogg", ".m4a", ".wma", ".opus" }),
+        ("Documents", new[] { ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".txt", ".md", ".rtf", ".odt", ".ods", ".csv", ".epub" }),
+        ("Archives", new[] { ".zip", ".rar", ".7z", ".tar", ".gz", ".bz2", ".xz", ".iso" }),
+        ("Code", new[] { ".cs", ".js", ".ts", ".py", ".java", ".cpp", ".c", ".h", ".json", ".xml", ".html", ".css", ".sql", ".sh", ".ps1", ".yml", ".yaml" }),
+    };
+
+    public static string GroupOf(string path)
+    {
+        var ext = Path.GetExtension(path);
+        foreach (var g in Groups)
+            if (g.Ext.Contains(ext, StringComparer.OrdinalIgnoreCase)) return g.Name;
+        return "Other";
+    }
+}
