@@ -138,24 +138,50 @@ public partial class HomeView : UserControl, IPage
     async void ExportClick(object? s, RoutedEventArgs e)
     {
         if (Store.Targets.Count == 0) { await Dialogs.Message(Win, "Nothing to export", "Add a target first."); return; }
-        var d = new DialogWindow("Export targets", 560);
-        d.Body.Children.Add(Ui.Text("Pick the targets to save. The file holds their settings: drive, download path, folder pairs, pair groups, ignored folders and video limit. No files and no history.", "muted"));
-        var boxes = new List<(Target T, CheckBox C)>();
-        var list = new StackPanel { Spacing = 2 };
+        var d = new DialogWindow("Export targets", 640);
+        d.Body.Children.Add(Ui.Text("Pick the targets to save. The file holds their settings: drive, download path, folder pairs, pair groups, ignored folders and files, and video limit. No files from the drives. "
+            + "History and full log files are optional, per target. They list file and folder names, and the export file is plain text: keep that in mind if you share it.", "muted"));
+        var rows = new List<(Target T, CheckBox C, CheckBox Hist, CheckBox Logs, List<HistoryEntry> History, long LogBytes)>();
+        var list = new StackPanel { Spacing = 10 };
         foreach (var t in Store.Targets.OrderBy(t => t.Label, StringComparer.CurrentCultureIgnoreCase))
         {
+            var history = Store.LoadHistory(t.Id);
+            var (logCount, logBytes) = TargetTransfer.LogFilesSize(history);
             var c = new CheckBox { Content = $"{t.Label}   ({(t.Kind == TargetKind.Drive ? "drive" : "folder")} · {Ui.N(t.Records.Count, "folder pair", "folder pairs")} · {Ui.N(t.Presets.Count, "pair group", "pair groups")})", IsChecked = true };
-            boxes.Add((t, c));
-            list.Children.Add(c);
+            var hist = new CheckBox { Content = history.Count > 0 ? $"Include history ({Ui.N(history.Count, "entry", "entries")})" : "Include history (none yet)", IsChecked = false, IsEnabled = history.Count > 0, Tag = "hist" };
+            var logs = new CheckBox { Content = logCount > 0 ? $"Include full log files ({Ui.N(logCount, "file", "files")}, {PathUtil.FormatBytes(logBytes)})" : "Include full log files (none on this PC)", IsChecked = false, IsEnabled = false, Tag = "logs" };
+            void Sync()
+            {
+                hist.IsEnabled = c.IsChecked == true && history.Count > 0;
+                if (!hist.IsEnabled) hist.IsChecked = false;
+                logs.IsEnabled = hist.IsChecked == true && logCount > 0;
+                if (!logs.IsEnabled) logs.IsChecked = false;
+            }
+            c.IsCheckedChanged += (_, _) => Sync();
+            hist.IsCheckedChanged += (_, _) => Sync();
+            Sync();
+            var sub = new StackPanel { Spacing = 2, Margin = new Thickness(28, 0, 0, 0), Children = { hist, logs } };
+            list.Children.Add(new StackPanel { Spacing = 3, Children = { c, sub } });
+            rows.Add((t, c, hist, logs, history, logBytes));
         }
-        d.Body.Children.Add(new ScrollViewer { MaxHeight = 320, Content = list });
-        d.SetFooterLeft(SelectAllRow(boxes.Select(b => b.C).ToList()));
+        d.Body.Children.Add(new ScrollViewer { MaxHeight = 380, Content = list });
+        d.SetFooterLeft(TickAllRow(
+            ("Targets", rows.Select(r => r.C).ToList()),
+            ("History", rows.Select(r => r.Hist).ToList()),
+            ("Logs", rows.Select(r => r.Logs).ToList())));
         bool go = false;
         d.AddButton("Cancel", "ghost", () => d.Close(), isCancel: true);
-        d.AddButton("Export…", "accent", () => { if (boxes.Any(b => b.C.IsChecked == true)) { go = true; d.Close(); } }, isDefault: true);
+        d.AddButton("Export…", "accent", () => { if (rows.Any(b => b.C.IsChecked == true)) { go = true; d.Close(); } }, isDefault: true);
         await d.ShowDialog(Win);
         if (!go) return;
-        var chosen = boxes.Where(b => b.C.IsChecked == true).Select(b => b.T).ToList();
+        var chosen = rows.Where(r => r.C.IsChecked == true).ToList();
+        long logTotal = chosen.Where(r => r.Logs.IsChecked == true).Sum(r => r.LogBytes);
+        if (logTotal > 50L * 1024 * 1024)
+        {
+            bool big = await Dialogs.Confirm(Win, "Large export file",
+                $"The ticked log files add about {PathUtil.FormatBytes(logTotal)} to the export file. Export them anyway?", okText: "Export with logs", cancelText: "Go back");
+            if (!big) return;
+        }
 
         var file = await Win.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
         {
@@ -168,17 +194,37 @@ public partial class HomeView : UserControl, IPage
         if (path == null) return;
         try
         {
-            TargetTransfer.Export(chosen, path);
-            Win.ShowToast($"Exported {Ui.N(chosen.Count, "target", "targets")} to {Path.GetFileName(path)}");
+            var items = chosen.Select(r => new ExportItem(r.T, r.Hist.IsChecked == true ? r.History : null, r.Logs.IsChecked == true)).ToList();
+            var report = TargetTransfer.Export(items, path);
+            Win.ShowToast(ExportSummary(report, Path.GetFileName(path)));
         }
         catch (Exception ex) { await Dialogs.Message(Win, "Export failed", ex.Message, error: true); }
     }
 
-    static Control SelectAllRow(List<CheckBox> boxes)
+    public static string ExportSummary(ExportReport r, string fileName) =>
+        $"Exported {Ui.N(r.Targets, "target", "targets")} to {fileName}"
+        + (r.HistoryEntries > 0 ? $" · {Ui.N(r.HistoryEntries, "history entry", "history entries")}" : "")
+        + (r.LogsIncluded > 0 ? $" · {Ui.N(r.LogsIncluded, "log file", "log files")}" : "")
+        + (r.LogsMissing > 0 ? $" · {Ui.N(r.LogsMissing, "log file was", "log files were")} no longer on this PC (skipped)" : "");
+
+    /// <summary>"Targets: All · None   History: All · None …" for the export and import dialogs.</summary>
+    static Control TickAllRow(params (string Label, List<CheckBox> Boxes)[] groups)
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        row.Children.Add(Ui.Button("All", "ghost small", (_, _) => { foreach (var b in boxes) b.IsChecked = true; }));
-        row.Children.Add(Ui.Button("None", "ghost small", (_, _) => { foreach (var b in boxes) b.IsChecked = false; }));
+        foreach (var (label, boxes) in groups)
+        {
+            if (boxes.Count == 0) continue;
+            var l = Ui.Text(label + ":", "muted", "small");
+            l.VerticalAlignment = VerticalAlignment.Center;
+            l.Margin = new Thickness(row.Children.Count > 0 ? 8 : 0, 0, 0, 0);
+            row.Children.Add(l);
+            var all = Ui.Button("All", "ghost small", (_, _) => { foreach (var b in boxes) if (b.IsEnabled) b.IsChecked = true; });
+            all.Name = $"All{label}";
+            var none = Ui.Button("None", "ghost small", (_, _) => { foreach (var b in boxes) b.IsChecked = false; });
+            none.Name = $"None{label}";
+            row.Children.Add(all);
+            row.Children.Add(none);
+        }
         return row;
     }
 
@@ -193,24 +239,29 @@ public partial class HomeView : UserControl, IPage
         });
         var path = files.Count > 0 ? files[0].TryGetLocalPath() : null;
         if (path == null) return;
-        List<Target> imported;
-        try { imported = TargetTransfer.Read(path); }
+        ImportFile imported;
+        try { imported = TargetTransfer.ReadFile(path); }
         catch (Exception ex) { await Dialogs.Message(Win, "Can't import", ex.Message, error: true); return; }
-        if (imported.Count == 0) { await Dialogs.Message(Win, "Nothing to import", "The file has no targets."); return; }
+        if (imported.Targets.Count == 0) { await Dialogs.Message(Win, "Nothing to import", "The file has no targets."); return; }
         await ImportChoose(imported, Path.GetFileName(path));
     }
 
-    /// <summary>Lets the user pick which targets to import; for ones already in the app, Skip (default) or Replace.</summary>
-    public async Task ImportChoose(List<Target> imported, string fileName)
+    public Task ImportChoose(List<Target> imported, string fileName) => ImportChoose(new ImportFile { Targets = imported }, fileName);
+
+    /// <summary>Lets the user pick which targets to import; for ones already in the app, Skip (default) or Replace.
+    /// History and log files in the file are offered per target (unticked); on Replace they're merged.</summary>
+    public async Task ImportChoose(ImportFile file, string fileName)
     {
-        var d = new DialogWindow("Import targets", 680);
-        d.Body.Children.Add(Ui.Text($"From {fileName}. Pick the targets to add. Only settings are imported: nothing on any drive is touched.", "muted"));
-        var rows = new List<(Target T, Target? Existing, CheckBox C, RadioButton? Replace)>();
+        var imported = file.Targets;
+        var d = new DialogWindow("Import targets", 700);
+        d.Body.Children.Add(Ui.Text($"From {fileName}. Pick the targets to add. Settings are imported, and history if you tick it: nothing on any drive is touched.", "muted"));
+        var rows = new List<(Target T, Target? Existing, CheckBox C, RadioButton? Replace, CheckBox? Hist, CheckBox? Logs, TargetHistory? H)>();
         var list = new StackPanel { Spacing = 10 };
         int i = 0;
         foreach (var t in imported)
         {
             var existing = TargetTransfer.FindExisting(Store.Targets, t);
+            file.History.TryGetValue(t.Id, out var h);
             var panel = new StackPanel { Spacing = 3 };
             var c = new CheckBox { Content = $"{t.Label}   ({(t.Kind == TargetKind.Drive ? "drive" : "folder")} · {Ui.N(t.Records.Count, "folder pair", "folder pairs")} · {Ui.N(t.Presets.Count, "pair group", "pair groups")})", IsChecked = true };
             panel.Children.Add(c);
@@ -231,31 +282,75 @@ public partial class HomeView : UserControl, IPage
             var missing = TargetTransfer.MissingPcFolders(t);
             if (missing.Count > 0)
                 info.Children.Add(Ui.Text($"{Ui.N(missing.Count, "PC folder doesn't", "PC folders don't")} exist on this PC; {(missing.Count == 1 ? "it's" : "they're")} kept and marked so you can pick {(missing.Count == 1 ? "it" : "them")} again:\n" + string.Join("\n", missing.Select(m => "   " + m)), "small", "warn"));
-            c.IsCheckedChanged += (_, _) => info.IsEnabled = c.IsChecked == true;
+
+            CheckBox? hist = null, logs = null;
+            if (h is { Entries.Count: > 0 })
+            {
+                hist = new CheckBox { Content = $"Also import history ({Ui.N(h.Entries.Count, "entry", "entries")})" + (existing != null ? ", merged with the history already here" : ""), IsChecked = false, Tag = "hist" };
+                info.Children.Add(hist);
+                if (h.Logs.Count > 0)
+                {
+                    logs = new CheckBox { Content = $"Also import full log files ({Ui.N(h.Logs.Count, "file", "files")})", IsChecked = false, Tag = "logs" };
+                    info.Children.Add(logs);
+                }
+                var hb = hist; var lb = logs; var rp = replace;
+                void Sync()
+                {
+                    // history goes with an added target, or a replaced one; Skip changes nothing
+                    hb.IsEnabled = c.IsChecked == true && (existing == null || rp?.IsChecked == true);
+                    if (!hb.IsEnabled) hb.IsChecked = false;
+                    if (lb != null)
+                    {
+                        lb.IsEnabled = hb.IsChecked == true;
+                        if (!lb.IsEnabled) lb.IsChecked = false;
+                    }
+                }
+                c.IsCheckedChanged += (_, _) => Sync();
+                hb.IsCheckedChanged += (_, _) => Sync();
+                if (rp != null) rp.IsCheckedChanged += (_, _) => Sync();
+                Sync();
+            }
+            c.IsCheckedChanged += (_, _) => { foreach (var ch in info.Children.Where(x => x is not CheckBox)) ch.IsEnabled = c.IsChecked == true; };
             panel.Children.Add(info);
             list.Children.Add(panel);
-            rows.Add((t, existing, c, replace));
+            rows.Add((t, existing, c, replace, hist, logs, h));
             i++;
         }
         d.Body.Children.Add(new ScrollViewer { MaxHeight = 420, Content = list });
-        d.SetFooterLeft(SelectAllRow(rows.Select(r => r.C).ToList()));
+        d.SetFooterLeft(TickAllRow(
+            ("Targets", rows.Select(r => r.C).ToList()),
+            ("History", rows.Where(r => r.Hist != null).Select(r => r.Hist!).ToList()),
+            ("Logs", rows.Where(r => r.Logs != null).Select(r => r.Logs!).ToList())));
         bool go = false;
         d.AddButton("Cancel", "ghost", () => d.Close(), isCancel: true);
         d.AddButton("Import", "accent", () => { go = true; d.Close(); }, isDefault: true);
         await d.ShowDialog(Win);
         if (!go) return;
 
-        int added = 0, replaced = 0, skipped = 0;
+        int added = 0, replaced = 0, skipped = 0, histAdded = 0, logsAdded = 0;
         foreach (var r in rows)
         {
             if (r.C.IsChecked != true) continue;
-            if (r.Existing == null) { TargetTransfer.AddNew(Store.Targets, r.T); added++; }
-            else if (r.Replace?.IsChecked == true) { TargetTransfer.Replace(r.Existing, r.T); replaced++; }
+            Target? into = null;
+            if (r.Existing == null) { into = TargetTransfer.AddNew(Store.Targets, r.T); added++; }
+            else if (r.Replace?.IsChecked == true) { TargetTransfer.Replace(r.Existing, r.T); into = r.Existing; replaced++; }
             else skipped++;
+            if (into != null && r.H != null && r.Hist?.IsChecked == true)
+            {
+                try
+                {
+                    var (n, l) = Store.ImportHistory(into.Id, r.H.Entries, r.Logs?.IsChecked == true ? r.H.Logs : null);
+                    histAdded += n;
+                    logsAdded += l;
+                }
+                catch (Exception ex) { Win.ShowToast($"History for \"{into.Label}\" couldn't be imported: {ex.Message}", error: true); }
+            }
         }
         Store.SaveTargets();
         Build(Win.Volumes);
-        Win.ShowToast($"Imported: {added} added, {replaced} replaced, {skipped} skipped");
+        Win.ShowToast($"Imported: {added} added, {replaced} replaced, {skipped} skipped"
+            + (histAdded > 0 ? $" · {Ui.N(histAdded, "history entry", "history entries")}" : "")
+            + (logsAdded > 0 ? $" · {Ui.N(logsAdded, "log file", "log files")}" : ""));
     }
 
     async void AddDriveClick(object? s, RoutedEventArgs e)

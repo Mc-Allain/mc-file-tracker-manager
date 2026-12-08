@@ -75,6 +75,39 @@ public sealed class DataStore
 
     public void ClearHistory(string targetId) => Write(HistoryFile(targetId), new List<HistoryEntry>());
 
+    /// <summary>Merges imported history into a target's: entries already here (same run) are kept once, the rest are
+    /// added; newest first, at most 500. With <paramref name="logs"/>, each new entry's log text is written to the logs
+    /// folder (a new name if one is already there) and the entry points to it; otherwise it has no log file here.
+    /// Returns how many entries and log files were added.</summary>
+    public (int Entries, int Logs) ImportHistory(string targetId, IEnumerable<HistoryEntry> imported, IReadOnlyDictionary<string, string>? logs)
+    {
+        var list = LoadHistory(targetId);
+        var have = new HashSet<string>(list.Select(e => e.Id));
+        int entries = 0, logCount = 0;
+        foreach (var src in imported)
+        {
+            if (!have.Add(src.Id)) continue;
+            var e = JsonSerializer.Deserialize<HistoryEntry>(JsonSerializer.Serialize(src, Json), Json)!;
+            var name = string.IsNullOrEmpty(e.LogFile) ? null : Path.GetFileName(e.LogFile);
+            e.LogFile = null;
+            if (logs != null && logs.TryGetValue(e.Id, out var text))
+            {
+                Directory.CreateDirectory(LogsFolder);
+                if (string.IsNullOrEmpty(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) name = $"imported_{e.Id}.log";
+                var dest = Path.Combine(LogsFolder, name);
+                if (File.Exists(dest)) dest = FileCopier.FreeName(dest, "imported");
+                File.WriteAllText(dest, text);
+                e.LogFile = dest;
+                logCount++;
+            }
+            list.Add(e);
+            entries++;
+        }
+        list = list.OrderByDescending(e => e.TimeUtc).Take(MaxHistory).ToList();
+        Write(HistoryFile(targetId), list);
+        return (entries, logCount);
+    }
+
     /// <summary>Removes the target from the app only. Nothing on the drive is touched.</summary>
     public void RemoveTarget(Target t)
     {
