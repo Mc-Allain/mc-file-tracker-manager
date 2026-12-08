@@ -323,7 +323,13 @@ public partial class TargetView
     }
 
     // Settings › Ignored folders and files: one table. Fixed column widths keep each ✕ right next to its rule.
-    const double IgnTypeW = 70, IgnRuleW = 250, IgnMatchW = 380, IgnActW = 44;
+    const double IgnTypeW = 70, IgnRuleW = 250, IgnMatchW = 360, IgnActW = 80;
+
+    // the row being edited (only one at a time), what's typed in it, and why it couldn't be saved
+    (bool File, string Rule)? _editingIgnore;
+    string _editText = "";
+    string? _editError;
+    TextBox? _editBox;
 
     void LoadIgnores()
     {
@@ -331,9 +337,9 @@ public partial class TargetView
         rows.Children.Add(IgnoreRow(null, "Type", "Rule", "Matches", header: true));
         int i = 0;
         foreach (var rule in _t.IgnoredFolders.ToList())
-            rows.Children.Add(IgnoreRow(i++, "Folder", rule, DescribeRule(rule, file: false), remove: () => RemoveIgnore(rule, file: false)));
+            rows.Children.Add(IgnoreRow(i++, "Folder", rule, DescribeRule(rule, file: false), userFile: false));
         foreach (var rule in _t.IgnoredFiles.ToList())
-            rows.Children.Add(IgnoreRow(i++, "File", rule, DescribeRule(rule, file: true), remove: () => RemoveIgnore(rule, file: true)));
+            rows.Children.Add(IgnoreRow(i++, "File", rule, DescribeRule(rule, file: true), userFile: true));
         if (i == 0)
             rows.Children.Add(IgnoreRow(i++, "", "None of your own yet", "add folders or files above", muted: true));
         foreach (var f in IgnoreRules.DefaultFolders)
@@ -356,9 +362,10 @@ public partial class TargetView
     }
 
     /// <summary>A table row: striped, highlighted under the mouse; yours end with ✕, built-in ones with 🔒.</summary>
-    Control IgnoreRow(int? index, string type, string rule, string matches, bool header = false, bool muted = false, Func<Task>? remove = null)
+    Control IgnoreRow(int? index, string type, string rule, string matches, bool header = false, bool muted = false, bool? userFile = null)
     {
-        var g = new Grid { ColumnDefinitions = new ColumnDefinitions($"{IgnTypeW},{IgnRuleW},{IgnMatchW},{IgnActW}"), MinHeight = 32 };
+        var g = new Grid { ColumnDefinitions = new ColumnDefinitions($"{IgnTypeW},{IgnRuleW},{IgnMatchW},{IgnActW}"), RowDefinitions = { new RowDefinition(GridLength.Auto) { MinHeight = 32 } } };
+        bool editing = userFile is bool uf && _editingIgnore is { } ed && ed.File == uf && ed.Rule == rule;
         TextBlock Cell(string text, int col, params string[] cls)
         {
             var t = Ui.Text(text, cls);
@@ -374,6 +381,11 @@ public partial class TargetView
         var extra = header ? new[] { "small" } : muted ? new[] { "muted" } : Array.Empty<string>();
         var c0 = Cell(type, 0, extra);
         var c1 = Cell(rule, 1, header ? extra : extra.Append("mono").ToArray());
+        if (userFile is bool f1 && !editing)
+        {
+            c1.Background = Avalonia.Media.Brushes.Transparent; // the whole cell takes the double-click
+            c1.DoubleTapped += (_, _) => StartEditIgnore(f1, rule);
+        }
         var c2 = Cell(matches, 2, header ? extra : extra.Append("small").ToArray());
         if (header) foreach (var c in new[] { c0, c1, c2 }) c.FontWeight = Avalonia.Media.FontWeight.SemiBold;
 
@@ -390,15 +402,59 @@ public partial class TargetView
         row.PointerEntered += (_, _) => row.Bind(Border.BackgroundProperty, row.GetResourceObservable("AccentSoft"));
         row.PointerExited += (_, _) => row.Bind(Border.BackgroundProperty, row.GetResourceObservable(restKey));
 
-        if (remove != null)
+        if (userFile is bool file && editing)
         {
-            var rm = Ui.Button("✕", "plain small danger", async (_, _) => await remove());
+            // the rule cell becomes a text box: Enter or ✓ saves, Esc or ↶ cancels
+            c1.IsVisible = false;
+            var box = new TextBox { Text = _editText, Name = "IgnEditBox", Margin = new Avalonia.Thickness(4, 3), MinHeight = 26,
+                                    VerticalContentAlignment = Avalonia.Layout.VerticalAlignment.Center };
+            box.Classes.Add("mono");
+            _editBox = box;
+            box.TextChanged += (_, _) => _editText = box.Text ?? "";
+            box.KeyDown += (_, e) =>
+            {
+                if (e.Key == Avalonia.Input.Key.Enter) { e.Handled = true; SaveEditIgnore(); }
+                else if (e.Key == Avalonia.Input.Key.Escape) { e.Handled = true; CancelEditIgnore(); }
+            };
+            Grid.SetColumn(box, 1);
+            g.Children.Add(box);
+            Avalonia.Threading.Dispatcher.UIThread.Post(() => { box.Focus(); box.SelectAll(); });
+            var save = Ui.Button("✓", "plain small", (_, _) => SaveEditIgnore());
+            save.Tag = "ignore-save";
+            ToolTip.SetTip(save, "Save (Enter)");
+            var cancel = Ui.Button("↶", "plain small", (_, _) => CancelEditIgnore());
+            cancel.Tag = "ignore-cancel";
+            ToolTip.SetTip(cancel, "Cancel (Esc)");
+            var acts = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 2,
+                                        HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+                                        Children = { save, cancel } };
+            Grid.SetColumn(acts, 3);
+            g.Children.Add(acts);
+            if (_editError != null)
+            {
+                var err = Ui.Err(_editError);
+                err.Margin = new Avalonia.Thickness(4, 0, 4, 6);
+                err.Name = "IgnEditErr";
+                g.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+                Grid.SetRow(err, 1);
+                Grid.SetColumn(err, 1);
+                Grid.SetColumnSpan(err, 3);
+                g.Children.Add(err);
+            }
+        }
+        else if (userFile is bool file2)
+        {
+            var edit = Ui.Button("✎", "plain small", (_, _) => StartEditIgnore(file2, rule));
+            edit.Tag = "ignore-edit:" + rule;
+            ToolTip.SetTip(edit, $"Edit {rule} (or double-click it)");
+            var rm = Ui.Button("✕", "plain small danger", async (_, _) => await RemoveIgnore(rule, file2));
             rm.Tag = "ignore-remove:" + rule;
-            rm.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center;
-            rm.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center;
             ToolTip.SetTip(rm, $"Stop ignoring {rule}");
-            Grid.SetColumn(rm, 3);
-            g.Children.Add(rm);
+            var acts = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 2,
+                                        HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+                                        Children = { edit, rm } };
+            Grid.SetColumn(acts, 3);
+            g.Children.Add(acts);
         }
         else if (muted && type.Length > 0)
         {
@@ -410,6 +466,44 @@ public partial class TargetView
             g.Children.Add(lockIcon);
         }
         return row;
+    }
+
+    void StartEditIgnore(bool file, string rule)
+    {
+        if (_busy) return;
+        _editingIgnore = (file, rule);
+        _editText = rule;
+        _editError = null;
+        LoadIgnores();
+    }
+
+    void CancelEditIgnore()
+    {
+        _editingIgnore = null;
+        _editError = null;
+        _editBox = null;
+        LoadIgnores();
+    }
+
+    /// <summary>Saves the edited rule in its place, with the same checks as Add. The comparison is cleared (the new rule
+    /// may bring back files the old one left out) and the restore tree reloads.</summary>
+    void SaveEditIgnore()
+    {
+        if (_editingIgnore is not { } ed || _busy) return;
+        if (_editBox != null) _editText = _editBox.Text ?? "";
+        var err = CheckRule(_editText, ed.File, editing: ed.Rule, out var rule, out var from);
+        if (err != null) { _editError = err; LoadIgnores(); return; }
+        _editingIgnore = null;
+        _editError = null;
+        _editBox = null;
+        if (rule == ed.Rule) { LoadIgnores(); return; } // unchanged
+        var list = ed.File ? _t.IgnoredFiles : _t.IgnoredFolders;
+        int at = list.IndexOf(ed.Rule);
+        if (at < 0) list.Add(rule); else list[at] = rule;
+        Store.SaveTargets();
+        LoadIgnores();
+        IgnoreChanged();
+        Win.ShowToast($"Changed {ed.Rule} → {rule}" + (from != null ? $" (counted from {from})" : ""));
     }
 
     async Task RemoveIgnore(string rule, bool file)
@@ -430,12 +524,35 @@ public partial class TargetView
 
     void AddIgnoreClick(object? s, RoutedEventArgs e) => AddIgnore(IgnoreBox.Text ?? "");
 
+    /// <summary>Checks a folder or file rule as typed (for Add and for editing). For files a full path becomes the
+    /// path from its compared folder. Returns an error, or null with the rule to store.</summary>
+    string? CheckRule(string raw, bool file, string? editing, out string rule, out string? from)
+    {
+        string? err = null;
+        from = null;
+        var typed = raw.Trim().Trim('"');
+        if (file && typed.Length > 2 && Path.IsPathFullyQualified(typed))
+        {
+            (var r, from) = RelFromFullPath(typed);
+            rule = r ?? "";
+            if (r == null) err = "That file isn't inside the download path, a folder pair's folder or the target, so there's no compared folder to count from. Use its name instead.";
+        }
+        else
+        {
+            rule = IgnoreRules.Clean(typed);
+            err = IgnoreRules.Validate(rule);
+            if (err != null && file) err = err.Replace("folder", "file");
+        }
+        var list = file ? _t.IgnoredFiles : _t.IgnoredFolders;
+        var r2 = rule;
+        if (err == null && list.Any(x => PathUtil.Cmp.Equals(x, r2) && (editing == null || !PathUtil.Cmp.Equals(x, editing)))) err = "That's already in the list.";
+        if (err == null && (file ? IgnoreRules.DefaultFiles : IgnoreRules.DefaultFolders).Contains(rule, PathUtil.Cmp)) err = "That's already ignored (built in).";
+        return err;
+    }
+
     void AddIgnore(string raw)
     {
-        var rule = IgnoreRules.Clean(raw);
-        var err = IgnoreRules.Validate(rule);
-        if (err == null && _t.IgnoredFolders.Contains(rule, PathUtil.Cmp)) err = "That's already in the list.";
-        if (err == null && IgnoreRules.DefaultFolders.Contains(rule, PathUtil.Cmp)) err = "That's already ignored (built in).";
+        var err = CheckRule(raw, file: false, editing: null, out var rule, out _);
         IgnoreErr.IsVisible = err != null;
         IgnoreErrText.Text = err ?? "";
         if (err != null) return;
@@ -460,23 +577,7 @@ public partial class TargetView
     /// <summary>A file rule from the box: a name, a path from the compared folder, or a full path (turned into one).</summary>
     void AddIgnoreFile(string raw)
     {
-        string? err = null;
-        string rule;
-        string? from = null;
-        var typed = raw.Trim().Trim('"');
-        if (typed.Length > 2 && Path.IsPathFullyQualified(typed))
-        {
-            (var r, from) = RelFromFullPath(typed);
-            rule = r ?? "";
-            if (r == null) err = "That file isn't inside the download path, a folder pair's folder or the target, so there's no compared folder to count from. Use its name instead.";
-        }
-        else
-        {
-            rule = IgnoreRules.Clean(typed);
-            err = IgnoreRules.Validate(rule)?.Replace("folder", "file");
-        }
-        if (err == null && _t.IgnoredFiles.Contains(rule, PathUtil.Cmp)) err = "That's already in the list.";
-        if (err == null && IgnoreRules.DefaultFiles.Contains(rule, PathUtil.Cmp)) err = "That's already ignored (built in).";
+        var err = CheckRule(raw, file: true, editing: null, out var rule, out var from);
         IgnoreFileErr.IsVisible = err != null;
         IgnoreFileErrText.Text = err ?? "";
         if (err != null) return;

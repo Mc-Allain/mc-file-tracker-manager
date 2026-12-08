@@ -299,7 +299,7 @@ public class UiFlowTests
             Find<ScrollViewer>(view, "PanelSettings").ScrollToEnd();
             Pump();
             Shot(win, "10e-ignore-table");
-            Assert.Equal(new[] { "ignore-remove:node_modules", @"ignore-remove:\new.txt", @"ignore-remove:Docs\report.txt" }, removeBtns.Select(b => b.Tag as string));
+            Assert.Equal(new[] { "ignore-remove:node_modules", @"ignore-remove:\new.txt", @"ignore-remove:Docs\report.txt" }, removeBtns.Select(b => b.Tag as string).Where(x => x!.StartsWith("ignore-remove:")));
             Assert.Contains(table.GetVisualDescendants().OfType<TextBlock>(), tb => tb.Text == "Thumbs.db");
             Assert.Contains(table.GetVisualDescendants().OfType<TextBlock>(), tb => tb.Text == "only this file, right inside the compared folder");
             Click(removeBtns.Single(b => b.Tag as string == @"ignore-remove:\new.txt"));
@@ -308,6 +308,33 @@ public class UiFlowTests
             await Until(() => !t.IgnoredFiles.Contains(@"\new.txt"), "file rule removed");
             Assert.Contains(@"Docs\report.txt", t.IgnoredFiles); // only that row's rule
             Assert.DoesNotContain(Find<Border>(view, "IgnoreTable").GetVisualDescendants().OfType<Button>(), b => b.Tag as string == @"ignore-remove:\new.txt");
+
+            // edit a rule in its row: a bad one shows the error and changes nothing; a good one replaces it in place
+            Button TableBtn(string tag) => Find<Border>(view, "IgnoreTable").GetVisualDescendants().OfType<Button>().Single(b => b.Tag as string == tag);
+            TextBox EditBox() => Find<Border>(view, "IgnoreTable").GetVisualDescendants().OfType<TextBox>().Single(b => b.Name == "IgnEditBox");
+            Click(TableBtn(@"ignore-edit:Docs\report.txt"));
+            Pump();
+            Assert.Equal(@"Docs\report.txt", EditBox().Text);
+            EditBox().Text = "bad|name";
+            Click(TableBtn("ignore-save"));
+            Pump();
+            Assert.Contains(Find<Border>(view, "IgnoreTable").GetVisualDescendants().OfType<Border>(), b => b.Name == "IgnEditErr");
+            Assert.Equal("bad|name", EditBox().Text); // what you typed stays
+            Assert.Contains(@"Docs\report.txt", t.IgnoredFiles);
+            Shot(win, "10f-ignore-edit-error");
+            EditBox().Text = "Docs/report2.txt";
+            Click(TableBtn("ignore-save"));
+            Pump();
+            Assert.Equal(new[] { @"Docs\report2.txt" }, t.IgnoredFiles);
+            Assert.Empty(Find<Border>(view, "IgnoreTable").GetVisualDescendants().OfType<TextBox>());
+            Assert.Contains(Find<Border>(view, "IgnoreTable").GetVisualDescendants().OfType<TextBlock>(), tb => tb.Text == @"Docs\report2.txt");
+            // cancel leaves it as it was
+            Click(TableBtn("ignore-edit:node_modules"));
+            Pump();
+            EditBox().Text = "something_else";
+            Click(TableBtn("ignore-cancel"));
+            Pump();
+            Assert.Equal(new[] { "node_modules" }, t.IgnoredFolders);
             Tab(view, "TabCompare");
             t.IgnoredFiles.Clear(); // later steps use these files
             store.SaveTargets();
