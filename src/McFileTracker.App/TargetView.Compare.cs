@@ -24,6 +24,7 @@ public partial class TargetView
 
     void InitCompare()
     {
+        ResultsGrid.SelectionChanged += (_, _) => CmpMenuOpening(null, new System.ComponentModel.CancelEventArgs()); // Open … items follow the row
         TypeBox.ItemsSource = new[] { "All types" }.Concat(FileTypes.Groups.Select(g => g.Name)).Append("Other").ToList();
         TypeBox.SelectedIndex = 0;
         _sortCol = Store.Settings.SortColumn;

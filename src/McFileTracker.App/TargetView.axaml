@@ -124,7 +124,10 @@
             <DataGrid x:Name="ResultsGrid" AutoGenerateColumns="False" HorizontalScrollBarVisibility="Auto" FrozenColumnCount="1" CanUserResizeColumns="True" CanUserSortColumns="True" CanUserReorderColumns="False"
                       SelectionMode="Extended" IsReadOnly="False" HeadersVisibility="Column" Sorting="GridSorting">
               <DataGrid.ContextMenu>
-                <ContextMenu>
+                <ContextMenu Opening="CmpMenuOpening">
+                  <MenuItem Header="Open PC file" Click="CtxOpenPcFileClick" x:Name="CtxOpenPcFile"/>
+                  <MenuItem Header="Open backup copy (read-only)" Click="CtxOpenBackupFileClick" x:Name="CtxOpenBackupFile"/>
+                  <Separator/>
                   <MenuItem Header="Open on PC (in Explorer)" Click="CtxOpenPc"/>
                   <MenuItem Header="Open in backup (in Explorer)" Click="CtxOpenBackup"/>
                   <MenuItem Header="Copy path" Click="CtxCopyPath"/>
@@ -251,7 +254,10 @@
             <DataGrid x:Name="FindGrid" AutoGenerateColumns="False" HorizontalScrollBarVisibility="Auto" CanUserResizeColumns="True" CanUserSortColumns="False"
                       SelectionMode="Extended" IsReadOnly="True" HeadersVisibility="Column">
               <DataGrid.ContextMenu>
-                <ContextMenu>
+                <ContextMenu Opening="FindMenuOpening">
+                  <MenuItem Header="Open PC file" Click="FindOpenPcFileClick" x:Name="FindOpenPcFile"/>
+                  <MenuItem Header="Open found copy (read-only)" Click="FindOpenFoundFileClick" x:Name="FindOpenFoundFile"/>
+                  <Separator/>
                   <MenuItem Header="Open on PC (in Explorer)" Click="FindCtxOpenPc"/>
                   <MenuItem Header="Open found copy (in Explorer)" Click="FindCtxOpenFound"/>
                   <MenuItem Header="Copy path" Click="FindCtxCopy"/>

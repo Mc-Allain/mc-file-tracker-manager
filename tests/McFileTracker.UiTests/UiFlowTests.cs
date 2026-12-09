@@ -23,6 +23,7 @@ public static class TestApp
     {
         Directory.CreateDirectory(Path.Combine(Root, "appdata"));
         Environment.SetEnvironmentVariable("MCFT_DATA_DIR", Path.Combine(Root, "appdata"));
+        HomeView.ScanDriveRoots = false; // tests never offer (or touch) the settings saved on a real drive
         Environment.SetEnvironmentVariable("MCFT_NO_RECYCLE", "1"); // test deletes are permanent: nothing lands in the Recycle Bin
         // whatever order the tests run in, the temporary folder goes when the test run ends
         AppDomain.CurrentDomain.ProcessExit += (_, _) =>
@@ -199,6 +200,29 @@ public class UiFlowTests
             var oldEntry = t.DeleteQueue[0];
             Assert.True(oldEntry.IsFolder && oldEntry.OnlyCopy && oldEntry.FileCount == 1 && oldEntry.Path == "Old");
             t.DeleteQueue.Clear(); // leave the queue empty for the rest of the flow
+
+            // right-click › Open PC file / Open backup copy: the PC file opens as it is, a backup file as a read-only copy
+            var opened = new List<string>();
+            TargetView.Launcher = p => { opened.Add(p); return true; };
+            void OpenMenu(DataGrid g) { g.ContextMenu!.Open(g); Pump(); g.ContextMenu.Close(); Pump(); }
+            resGrid.SelectedItem = rows.First(r => r.Item.RelPath == "new.txt"); // only on the PC
+            OpenMenu(resGrid);
+            Assert.True(CmpMenu("Open PC file").IsEnabled);
+            Assert.False(CmpMenu("Open backup copy (read-only)").IsEnabled);
+            CmpMenu("Open PC file").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Assert.Equal(Path.Combine(stage, "new.txt"), opened.Single());
+            resGrid.SelectedItem = rows.First(r => r.Item.RelPath == @"Docs\report.txt"); // on both sides
+            OpenMenu(resGrid);
+            Assert.True(CmpMenu("Open backup copy (read-only)").IsEnabled);
+            CmpMenu("Open backup copy (read-only)").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            await Until(() => opened.Count == 2, "opened the backup copy");
+            Assert.StartsWith(ReadOnlyCopy.Folder, opened[1]);
+            Assert.Equal(File.ReadAllBytes(Path.Combine(ssd, @"Docs\report.txt")), File.ReadAllBytes(opened[1]));
+            Assert.True(File.GetAttributes(opened[1]).HasFlag(FileAttributes.ReadOnly));
+            resGrid.SelectedItem = rows.First(r => r.Item.RelPath == "Old"); // a folder: nothing to open
+            OpenMenu(resGrid);
+            Assert.False(CmpMenu("Open PC file").IsEnabled);
+            Assert.False(CmpMenu("Open backup copy (read-only)").IsEnabled);
 
             // ---- search whole backup: a copy of new1.jpg already sits in another folder of the target
             MakeFile(Path.Combine(ssd, @"Archive\2023\new1.jpg"), 3000, 2, New);
@@ -508,6 +532,19 @@ public class UiFlowTests
             // right-click › Ignore this folder in A / found copy's folder in B (this session's lists)
             var fGrid = Find<DataGrid>(view, "FindGrid");
             MenuItem FMenu(string header) => fGrid.ContextMenu!.Items.OfType<MenuItem>().First(m => m.Header as string == header);
+            // right-click › Open found copy: a read-only copy of the copy in Path B
+            fGrid.SelectedItem = frows.First(r => r.PathText == @"Photos\2025\new1.jpg");
+            OpenMenu(fGrid);
+            Assert.True(FMenu("Open PC file").IsEnabled && FMenu("Open found copy (read-only)").IsEnabled);
+            opened.Clear();
+            FMenu("Open found copy (read-only)").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            await Until(() => opened.Count == 1, "opened the found copy");
+            Assert.StartsWith(ReadOnlyCopy.Folder, opened[0]);
+            Assert.Equal("new1.jpg", Path.GetFileName(opened[0]));
+            FMenu("Open PC file").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Assert.Equal(Path.Combine(stage, @"Photos\2025\new1.jpg"), opened[1]);
+            TargetView.Launcher = null;
+            ReadOnlyCopy.CleanUp(TimeSpan.Zero);
             fGrid.SelectedItem = frows.First(r => r.PathText == @"Photos\2025\new1.jpg");
             FMenu("Ignore this folder in A…").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             var ia = await Dialog("Ignore in A");

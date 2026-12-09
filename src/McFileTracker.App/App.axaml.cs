@@ -21,6 +21,7 @@ public partial class App : Application
     {
         Store = new DataStore();
         Sync = new DriveSync(Store, () => MainWindow.Current?.Volumes ?? VolumeInfo.All());
+        Task.Run(() => ReadOnlyCopy.CleanUp(TimeSpan.FromDays(1))); // read-only copies of opened backup files
         ApplyTheme(Store.Settings.Theme);
         // an error in a UI callback is logged and shown, instead of closing the app in the middle of a copy
         Dispatcher.UIThread.UnhandledException += (_, e) =>

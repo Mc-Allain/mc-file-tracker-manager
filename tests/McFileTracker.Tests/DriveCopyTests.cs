@@ -61,20 +61,23 @@ public class DriveCopyTests
         var t = MakeTarget(d, "ssd");
         DriveCopy.Write(d.P("ssd"), t, null);
         var vols = VolumeInfo.All();
+        // only this test's folders (a real drive on this PC may have saved settings of its own)
+        List<SavedTarget> Find(IEnumerable<Target> known, params string[] roots) =>
+            DriveCopy.FindUnknown(vols, known, roots).Where(f => roots.Any(r => PathUtil.Cmp.Equals(PathUtil.Normalize(f.Root), PathUtil.Normalize(r)))).ToList();
 
-        var found = Assert.Single(DriveCopy.FindUnknown(vols, Array.Empty<Target>(), new[] { d.P("ssd") }));
+        var found = Assert.Single(Find(Array.Empty<Target>(), d.P("ssd")));
         Assert.Equal(t.Id, found.Target.Id);
         // already in the app: nothing to offer
-        Assert.Empty(DriveCopy.FindUnknown(vols, new[] { t }, new[] { d.P("ssd") }));
+        Assert.Empty(Find(new[] { t }, d.P("ssd")));
         // the same files copied somewhere else don't describe that place
         d.Dir(@"elsewhere\_MCFileTracker");
         File.Copy(Path.Combine(d.P("ssd"), "_MCFileTracker", "target.json"), d.P(@"elsewhere\_MCFileTracker\target.json"));
-        Assert.Empty(DriveCopy.FindUnknown(vols, Array.Empty<Target>(), new[] { d.P("elsewhere") }));
+        Assert.Empty(Find(Array.Empty<Target>(), d.P("elsewhere")));
         // nothing saved: nothing found, and an unreadable file is ignored
         d.Dir("plain");
         d.Dir(@"broken\_MCFileTracker");
         File.WriteAllText(d.P(@"broken\_MCFileTracker\target.json"), "not json");
-        Assert.Empty(DriveCopy.FindUnknown(vols, Array.Empty<Target>(), new[] { d.P("plain"), d.P("broken") }));
+        Assert.Empty(Find(Array.Empty<Target>(), d.P("plain"), d.P("broken")));
     }
 
     [Fact]

@@ -46,6 +46,7 @@ public partial class TargetView
 
     void InitFind()
     {
+        FindGrid.SelectionChanged += (_, _) => FindMenuOpening(null, new System.ComponentModel.CancelEventArgs());
         FindA.Text = _t.DownloadPath;
         RefreshFindSources();
     }

@@ -77,7 +77,7 @@ Your own rules are per target:
 - A totals bar shows what's ticked.
 - Pause, resume and cancel, with speed and time left.
 - **Minimize the progress** with the **_** button (upper right of the progress box). It shrinks to a bar at the bottom of the window (Pause, Cancel, **Show**), and the app's taskbar button fills as it goes (yellow while paused). While it runs you can look around (tabs, filters, search, History, the targets page), but nothing that starts another task or changes a target works until it finishes. A question during the task brings the progress back; when it finishes, its target page comes back with the results.
-- Right-click a row: open on the PC, open in the backup, copy the path.
+- Right-click a row: **Open PC file** or **Open backup copy (read-only)** (Find copies: **Open found copy (read-only)**), each greyed out when that side has no file; show it in Explorer on the PC or in the backup; copy the path. A backup file opens as a temporary read-only copy (in `%TEMP%\MCFileTracker-open`, cleaned up after a day), so the app that opens it can never change the backup; files over 200 MB show progress and can be cancelled.
 - Drives are detected automatically when plugged in.
 - Export results to CSV.
 - Light, dark and system themes.

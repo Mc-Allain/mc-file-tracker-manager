@@ -116,11 +116,12 @@ public static class DriveCopy
 
     /// <summary>Settings saved on connected drives (or the extra folders given) that belong right there and that the app
     /// doesn't know yet: candidates to restore.</summary>
-    public static List<SavedTarget> FindUnknown(IReadOnlyList<VolumeInfo> volumes, IEnumerable<Target> known, IEnumerable<string>? extraRoots = null)
+    public static List<SavedTarget> FindUnknown(IReadOnlyList<VolumeInfo> volumes, IEnumerable<Target> known, IEnumerable<string>? extraRoots = null, bool driveRoots = true)
     {
         var found = new List<SavedTarget>();
         var knownList = known.ToList();
-        foreach (var root in volumes.Select(v => v.Root).Concat(extraRoots ?? Array.Empty<string>()).Distinct(PathUtil.Cmp))
+        var roots = (driveRoots ? volumes.Select(v => v.Root) : Enumerable.Empty<string>()).Concat(extraRoots ?? Array.Empty<string>());
+        foreach (var root in roots.Distinct(PathUtil.Cmp))
         {
             var saved = Read(root);
             if (saved == null) continue;

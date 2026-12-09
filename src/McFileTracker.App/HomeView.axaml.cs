@@ -41,13 +41,15 @@ public partial class HomeView : UserControl, IPage
     static readonly HashSet<string> DismissedSaved = new();
     /// <summary>Folders checked for saved settings besides the drive roots (folder targets; used by tests).</summary>
     public static readonly List<string> ExtraScanRoots = new();
+    /// <summary>Look at the roots of connected drives (off in tests, so they never offer a real drive's settings).</summary>
+    public static bool ScanDriveRoots = true;
 
     void Build(IReadOnlyList<VolumeInfo> volumes)
     {
         Cards.Children.Clear();
         Found.Children.Clear();
         List<SavedTarget> found;
-        try { found = DriveCopy.FindUnknown(volumes, Store.Targets, ExtraScanRoots).Where(f => !DismissedSaved.Contains(f.Target.Id)).ToList(); }
+        try { found = DriveCopy.FindUnknown(volumes, Store.Targets, ExtraScanRoots, ScanDriveRoots).Where(f => !DismissedSaved.Contains(f.Target.Id)).ToList(); }
         catch { found = new(); }
         foreach (var f in found) Found.Children.Add(FoundCard(f));
         Empty.IsVisible = Store.Targets.Count == 0 && found.Count == 0;
