@@ -17,6 +17,14 @@ A Windows desktop app for backing up files from your PC to an external drive. It
 - **Symlinks, junctions and OneDrive online-only files are skipped,** so a scan never loops or downloads.
 - **Logs:** every run is logged in `_MCFileTracker\logs\` on the target and in the app's history.
 
+## Your settings can't get lost
+
+- **Settings travel with the drive.** Each target's settings (download path, folder pairs, pair groups, ignored folders and files, video limit) and its history are copied onto the target itself, in `_MCFileTracker\target.json` and `_MCFileTracker\history.json`. They're updated a moment after every change, when the target connects, and when the app starts. Log file paths and the delete queue stay on the PC.
+- **Restore from the drive.** When a connected drive has saved settings that the app on this PC doesn't know (new PC, lost app data), the targets screen shows **"Saved settings found for … — Restore settings / Not now"**. **+ Add drive** and **+ Add folder** on such a drive ask **Restore the saved settings and history** (default) or **Start with empty settings**. Nothing is restored without your click.
+- **Earlier versions.** The last 10 versions of the targets list are kept in `backups\` in the app data folder (one per run, then at most every 10 minutes). **Settings › Restore an earlier version…** lists them with what's in each, and asks before putting one back; the current one is kept as a version too.
+- **One copy at a time.** Starting the app while it's open brings the open window to the front instead of starting a second copy, so two copies can never save their own (older) settings over each other.
+- **Not inside another app.** If the app is started from inside another app's container (for example a terminal inside the Claude app), Windows would give it that app's private copy of AppData, where your settings aren't. The app then doesn't start, and says to start it from your own terminal or `MCFileTracker.exe`.
+
 ## How it's organised
 
 - **Targets (home screen):** your backup destinations, either a whole drive or a folder on one. Each card shows the format (NTFS/exFAT), free space, connection state and last backup.

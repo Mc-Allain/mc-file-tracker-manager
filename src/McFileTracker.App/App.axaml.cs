@@ -12,12 +12,15 @@ public partial class App : Application
     public static App Instance => (App)Current!;
     public DataStore Store { get; private set; } = null!;
     public Notifier Notifier { get; } = new();
+    /// <summary>Keeps each target's settings and history copied onto the target itself.</summary>
+    public DriveSync Sync { get; private set; } = null!;
 
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
 
     public override void OnFrameworkInitializationCompleted()
     {
         Store = new DataStore();
+        Sync = new DriveSync(Store, () => MainWindow.Current?.Volumes ?? VolumeInfo.All());
         ApplyTheme(Store.Settings.Theme);
         // an error in a UI callback is logged and shown, instead of closing the app in the middle of a copy
         Dispatcher.UIThread.UnhandledException += (_, e) =>
@@ -29,6 +32,7 @@ public partial class App : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             desktop.MainWindow = new MainWindow();
+            Sync.Schedule(allHistory: true); // bring the copies on connected drives up to date
             desktop.Exit += (_, _) => Notifier.Dispose();
         }
         base.OnFrameworkInitializationCompleted();

@@ -9,7 +9,9 @@ internal static class Program
     {
         AppDomain.CurrentDomain.UnhandledException += (_, e) => LogError("Unhandled (the app stops)", e.ExceptionObject as Exception);
         TaskScheduler.UnobservedTaskException += (_, e) => { LogError("Background task", e.Exception); e.SetObserved(); };
-        return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+        if (!StartGuard.MayStart()) return 1; // inside another app's container, or already open
+        try { return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args); }
+        finally { StartGuard.Release(); }
     }
 
     public static string ErrorLogPath => Path.Combine(

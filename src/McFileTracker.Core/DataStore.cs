@@ -14,6 +14,16 @@ public sealed class DataStore
         Converters = { new JsonStringEnumConverter() },
     };
     const int MaxHistory = 500;
+    /// <summary>Earlier versions of targets.json kept in backups\, newest first.</summary>
+    public const int MaxBackups = 10;
+    /// <summary>A new backup at most this often while the app runs (plus one per run), so ten of them reach back a while.</summary>
+    static readonly TimeSpan BackupEvery = TimeSpan.FromMinutes(10);
+    bool _backedUpThisRun;
+
+    /// <summary>Raised after targets.json is saved (the app copies the settings onto the connected targets).</summary>
+    public event Action? TargetsSaved;
+    /// <summary>Raised after a target's history changed.</summary>
+    public event Action<string>? HistoryChanged;
 
     public string Folder { get; }
     public AppSettings Settings { get; private set; } = new();
@@ -55,7 +65,62 @@ public sealed class DataStore
     }
 
     public void SaveSettings() => Write("settings.json", Settings);
-    public void SaveTargets() => Write("targets.json", Targets);
+
+    public void SaveTargets()
+    {
+        BackUpTargets(force: false);
+        Write("targets.json", Targets);
+        TargetsSaved?.Invoke();
+    }
+
+    public string BackupsFolder => Path.Combine(Folder, "backups");
+
+    /// <summary>Keeps a copy of targets.json as it is now (before a save changes it): once per run, then at most every
+    /// 10 minutes, only when it differs from the newest copy. The newest 10 are kept.</summary>
+    public void BackUpTargets(bool force)
+    {
+        try
+        {
+            var current = Path.Combine(Folder, "targets.json");
+            if (!File.Exists(current)) return;
+            var backups = ListBackupFiles();
+            if (!force && _backedUpThisRun && backups.Count > 0 && DateTime.Now - File.GetLastWriteTime(backups[0]) < BackupEvery) return;
+            var text = File.ReadAllText(current);
+            if (backups.Count > 0 && File.ReadAllText(backups[0]) == text) { _backedUpThisRun = true; return; }
+            Directory.CreateDirectory(BackupsFolder);
+            var name = Path.Combine(BackupsFolder, $"targets_{DateTime.Now:yyyy-MM-dd_HHmmss}.json");
+            if (File.Exists(name)) name = FileCopier.FreeName(name, "2");
+            File.WriteAllText(name, text);
+            _backedUpThisRun = true;
+            foreach (var old in ListBackupFiles().Skip(MaxBackups)) { try { File.Delete(old); } catch { } }
+        }
+        catch { /* a backup must never stop a save */ }
+    }
+
+    List<string> ListBackupFiles() =>
+        Directory.Exists(BackupsFolder)
+            ? Directory.GetFiles(BackupsFolder, "targets_*.json").OrderByDescending(File.GetLastWriteTimeUtc).ThenByDescending(f => f, StringComparer.Ordinal).ToList()
+            : new();
+
+    /// <summary>The kept versions of targets.json, newest first, with what's in each (null when unreadable).</summary>
+    public List<(string Path, DateTime Time, List<Target>? Targets)> ListBackups() =>
+        ListBackupFiles().Select(f =>
+        {
+            List<Target>? targets = null;
+            try { targets = JsonSerializer.Deserialize<List<Target>>(File.ReadAllText(f), Json); } catch { }
+            return (f, File.GetLastWriteTime(f), targets);
+        }).ToList();
+
+    /// <summary>Puts a kept version back as targets.json (the current one is kept as a version first) and reloads.</summary>
+    public void RestoreBackup(string backupPath)
+    {
+        var targets = JsonSerializer.Deserialize<List<Target>>(File.ReadAllText(backupPath), Json)
+            ?? throw new InvalidDataException("That version can't be read.");
+        BackUpTargets(force: true);
+        Targets = targets;
+        Write("targets.json", Targets);
+        TargetsSaved?.Invoke();
+    }
 
     string HistoryFile(string targetId) => Path.Combine("history", targetId + ".json");
 
@@ -71,9 +136,14 @@ public sealed class DataStore
         list.Insert(0, entry);
         if (list.Count > MaxHistory) list.RemoveRange(MaxHistory, list.Count - MaxHistory);
         Write(HistoryFile(targetId), list);
+        HistoryChanged?.Invoke(targetId);
     }
 
-    public void ClearHistory(string targetId) => Write(HistoryFile(targetId), new List<HistoryEntry>());
+    public void ClearHistory(string targetId)
+    {
+        Write(HistoryFile(targetId), new List<HistoryEntry>());
+        HistoryChanged?.Invoke(targetId);
+    }
 
     /// <summary>Merges imported history into a target's: entries already here (same run) are kept once, the rest are
     /// added; newest first, at most 500. With <paramref name="logs"/>, each new entry's log text is written to the logs
@@ -105,6 +175,7 @@ public sealed class DataStore
         }
         list = list.OrderByDescending(e => e.TimeUtc).Take(MaxHistory).ToList();
         Write(HistoryFile(targetId), list);
+        if (entries > 0) HistoryChanged?.Invoke(targetId);
         return (entries, logCount);
     }
 

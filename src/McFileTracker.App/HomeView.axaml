@@ -17,6 +17,9 @@
         </StackPanel>
       </Grid>
 
+      <!-- settings saved on a connected drive that this PC's app doesn't know: offered for restoring -->
+      <StackPanel x:Name="Found" Spacing="10"/>
+
       <Border x:Name="Empty" Classes="card" Padding="28" IsVisible="False" HorizontalAlignment="Center" MaxWidth="560">
         <StackPanel Spacing="10">
           <TextBlock Classes="h" FontSize="16" Text="Add your first backup target" HorizontalAlignment="Center"/>

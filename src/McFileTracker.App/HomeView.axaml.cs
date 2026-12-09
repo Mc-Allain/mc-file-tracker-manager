@@ -37,12 +37,105 @@ public partial class HomeView : UserControl, IPage
 
     async void RefreshClick(object? s, RoutedEventArgs e) => await Win.RefreshDrivesNow();
 
+    /// <summary>Saved settings the user said "Not now" to, until the app closes.</summary>
+    static readonly HashSet<string> DismissedSaved = new();
+    /// <summary>Folders checked for saved settings besides the drive roots (folder targets; used by tests).</summary>
+    public static readonly List<string> ExtraScanRoots = new();
+
     void Build(IReadOnlyList<VolumeInfo> volumes)
     {
         Cards.Children.Clear();
-        Empty.IsVisible = Store.Targets.Count == 0;
+        Found.Children.Clear();
+        List<SavedTarget> found;
+        try { found = DriveCopy.FindUnknown(volumes, Store.Targets, ExtraScanRoots).Where(f => !DismissedSaved.Contains(f.Target.Id)).ToList(); }
+        catch { found = new(); }
+        foreach (var f in found) Found.Children.Add(FoundCard(f));
+        Empty.IsVisible = Store.Targets.Count == 0 && found.Count == 0;
         foreach (var t in Store.Targets.OrderBy(t => t.Label, StringComparer.CurrentCultureIgnoreCase))
             Cards.Children.Add(Card(t, volumes));
+    }
+
+    static string SavedSummary(SavedTarget f) =>
+        $"{Ui.N(f.Target.Records.Count, "folder pair", "folder pairs")} · {Ui.N(f.Target.Presets.Count, "pair group", "pair groups")} · "
+        + $"{Ui.N(f.Target.IgnoredFolders.Count, "ignored folder", "ignored folders")} · {Ui.N(f.Target.IgnoredFiles.Count, "ignored file", "ignored files")} · "
+        + $"{Ui.N(f.History.Count, "history entry", "history entries")}"
+        + (string.IsNullOrEmpty(f.Target.DownloadPath) ? "" : $"\nDownload path: {f.Target.DownloadPath}");
+
+    /// <summary>"Saved settings found on D:\": restore them, or not now.</summary>
+    Control FoundCard(SavedTarget f)
+    {
+        var stack = new StackPanel { Spacing = 6 };
+        stack.Children.Add(Ui.Text($"Saved settings found for \"{f.Target.Label}\" on {f.Root}", "h"));
+        stack.Children.Add(Ui.Text($"This {(f.Target.Kind == TargetKind.Drive ? "drive" : "folder")} has its settings saved on it "
+            + $"(saved {PathUtil.Ago(f.SavedUtc)}{(f.SavedFrom.Length > 0 ? " on " + f.SavedFrom : "")}), but it isn't in the app on this PC. "
+            + "Restore them to get the target back with everything below.", "muted"));
+        stack.Children.Add(Ui.Text(SavedSummary(f), "small"));
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var restore = Ui.Button("Restore settings", "accent", async (_, _) => await RestoreSaved(f, open: false));
+        restore.Name = "RestoreSavedBtn";
+        var later = Ui.Button("Not now", "ghost", (_, _) => { DismissedSaved.Add(f.Target.Id); Build(Win.Volumes); });
+        buttons.Children.Add(restore);
+        buttons.Children.Add(later);
+        stack.Children.Add(buttons);
+        var card = new Border { Padding = new Thickness(14), Margin = new Thickness(0, 0, 0, 4), Child = stack, MaxWidth = 900, HorizontalAlignment = HorizontalAlignment.Left };
+        card.Classes.Add("card");
+        card.BorderThickness = new Thickness(2);
+        card.Bind(Border.BorderBrushProperty, card.GetResourceObservable("Accent"));
+        return card;
+    }
+
+    /// <summary>Adds the target from the settings saved on its drive (keeping its id), with its history.</summary>
+    public async Task RestoreSaved(SavedTarget f, bool open)
+    {
+        if (Win.BlockedByWork()) return;
+        if (TargetTransfer.FindExisting(Store.Targets, f.Target) is Target already)
+        {
+            Win.ShowToast($"\"{already.Label}\" is already in the app.");
+            Build(Win.Volumes);
+            return;
+        }
+        var t = TargetTransfer.AddNew(Store.Targets, f.Target);
+        Store.SaveTargets();
+        int hist = 0;
+        try { if (f.History.Count > 0) hist = Store.ImportHistory(t.Id, f.History, null).Entries; }
+        catch (Exception ex) { Program.LogError("Restore history from the drive", ex); }
+        Build(Win.Volumes);
+        Win.ShowToast($"Restored \"{t.Label}\" from {f.Root}: {Ui.N(t.Records.Count, "folder pair", "folder pairs")}, "
+            + $"{Ui.N(t.IgnoredFolders.Count + t.IgnoredFiles.Count, "ignore rule", "ignore rules")}, {Ui.N(hist, "history entry", "history entries")}");
+        await Task.CompletedTask;
+        if (open) Win.ShowTarget(t);
+    }
+
+    /// <summary>When a drive or folder being added has settings saved on it: restore them (default) or start empty.
+    /// Null when cancelled.</summary>
+    async Task<bool?> AskRestoreSaved(SavedTarget f)
+    {
+        var d = new DialogWindow("Saved settings found", 600);
+        d.Body.Children.Add(Ui.Text($"\"{f.Target.Label}\" has its settings saved on it (saved {PathUtil.Ago(f.SavedUtc)}{(f.SavedFrom.Length > 0 ? " on " + f.SavedFrom : "")}):", "muted"));
+        d.Body.Children.Add(Ui.Text(SavedSummary(f), "small"));
+        var restore = new RadioButton { GroupName = "saved", IsChecked = true, Content = "Restore the saved settings and history (recommended)", Name = "SavedRestore" };
+        var empty = new RadioButton { GroupName = "saved", Content = "Start with empty settings (the saved ones are replaced the next time it's saved)", Name = "SavedEmpty" };
+        d.Body.Children.Add(new StackPanel { Spacing = 4, Children = { restore, empty } });
+        bool? result = null;
+        d.AddButton("Cancel", "ghost", () => d.Close(), isCancel: true);
+        d.AddButton("Continue", "accent", () => { result = restore.IsChecked == true; d.Close(); }, isDefault: true);
+        await d.ShowDialog(Win);
+        return result;
+    }
+
+    /// <summary>Adding a drive or folder: if it has settings saved on it, offer them first.</summary>
+    async Task AddOrRestore(Target added)
+    {
+        var root = TargetLocator.FindRoot(added, Win.Volumes) ?? added.LastKnownPath;
+        var saved = DriveCopy.Read(root);
+        if (saved != null && TargetLocator.FindRoot(saved.Target, Win.Volumes) is string at && PathUtil.Cmp.Equals(PathUtil.Normalize(at), PathUtil.Normalize(root))
+            && TargetTransfer.FindExisting(Store.Targets, saved.Target) == null)
+        {
+            var choice = await AskRestoreSaved(saved);
+            if (choice == null) return;
+            if (choice == true) { await RestoreSaved(saved, open: true); return; }
+        }
+        await Add(added);
     }
 
     Control Card(Target t, IReadOnlyList<VolumeInfo> volumes)
@@ -406,7 +499,7 @@ public partial class HomeView : UserControl, IPage
             d.Close();
         }, isDefault: true);
         await d.ShowDialog(Win);
-        if (added != null) await Add(added);
+        if (added != null) await AddOrRestore(added);
     }
 
     static void ShowErr(Border err, string text)
@@ -444,7 +537,7 @@ public partial class HomeView : UserControl, IPage
         }, isDefault: true);
         d.Opened += (_, _) => { labelBox.Focus(); labelBox.SelectAll(); };
         await d.ShowDialog(Win);
-        if (added != null) await Add(added);
+        if (added != null) await AddOrRestore(added);
     }
 
     async Task Add(Target t)

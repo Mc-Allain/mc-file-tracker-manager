@@ -81,6 +81,7 @@ public partial class MainWindow : Window
             {
                 _driveSig = sig;
                 CurrentPage?.OnDrivesChanged(vols);
+                App.Instance.Sync.Schedule(allHistory: true); // a target that just connected gets its copy updated
             }
         }
         catch { }
@@ -280,6 +281,10 @@ public partial class MainWindow : Window
         row.Children.Add(Ui.Mono(Store.Folder));
         row.Children.Add(Ui.Button("Open", "ghost small", (_, _) => OpenInExplorer(Store.Folder)));
         d.Body.Children.Add(row);
+        d.Body.Children.Add(Ui.Text("Your targets and their settings are also kept as earlier versions (the last 10), and each target's settings and history are copied onto the target itself.", "muted", "small"));
+        var restoreBtn = Ui.Button("Restore an earlier version…", "ghost small", async (_, _) => { d.Close(); await RestoreEarlierVersion(); });
+        restoreBtn.Name = "RestoreVersionBtn";
+        d.Body.Children.Add(restoreBtn);
         d.Body.Children.Add(Ui.Text("The theme is picked at the top right. Ignored folders and the video size limit are set per target, on its Settings tab.", "muted", "small"));
         d.AddButton("Cancel", "ghost", () => d.Close(), isCancel: true);
         d.AddButton("Save", "accent", () =>
@@ -290,6 +295,51 @@ public partial class MainWindow : Window
             d.Close();
         }, isDefault: true);
         await d.ShowDialog(this);
+    }
+
+    /// <summary>Lists the kept versions of the targets list and puts the chosen one back (the current one is kept too).</summary>
+    public async Task RestoreEarlierVersion()
+    {
+        if (BlockedByWork()) return;
+        var versions = Store.ListBackups();
+        var d = new DialogWindow("Restore an earlier version", 640);
+        if (versions.Count == 0)
+        {
+            d.Body.Children.Add(Ui.Text("No earlier versions yet. A version is kept the first time the targets are saved in each run, then at most every 10 minutes.", "muted"));
+            d.AddButton("Close", "accent", () => d.Close(), isDefault: true, isCancel: true);
+            await d.ShowDialog(this);
+            return;
+        }
+        d.Body.Children.Add(Ui.Text("Pick the version to put back. It replaces your targets and their settings (folder pairs, pair groups, ignored folders and files, download paths). "
+            + "History isn't changed. The current version is kept too, so you can come back to it.", "muted"));
+        var list = new StackPanel { Spacing = 6 };
+        RadioButton? firstRb = null;
+        foreach (var v in versions)
+        {
+            var what = v.Targets == null ? "can't be read"
+                : v.Targets.Count == 0 ? "no targets"
+                : string.Join(", ", v.Targets.Select(t => $"{t.Label} ({Ui.N(t.Records.Count, "pair", "pairs")}, {Ui.N(t.IgnoredFolders.Count + t.IgnoredFiles.Count, "ignore rule", "ignore rules")})"));
+            var rb = new RadioButton { GroupName = "ver", Content = $"{v.Time:ddd d MMM yyyy, h:mm tt}   ·   {what}", Tag = v.Path, IsEnabled = v.Targets != null };
+            if (firstRb == null && v.Targets != null) { firstRb = rb; rb.IsChecked = true; }
+            list.Children.Add(rb);
+        }
+        d.Body.Children.Add(new ScrollViewer { MaxHeight = 360, Content = list });
+        string? chosen = null;
+        d.AddButton("Cancel", "ghost", () => d.Close(), isCancel: true);
+        d.AddButton("Restore…", "accent", () => { chosen = list.Children.OfType<RadioButton>().FirstOrDefault(r => r.IsChecked == true)?.Tag as string; d.Close(); }, isDefault: true);
+        await d.ShowDialog(this);
+        if (chosen == null) return;
+        bool ok = await Dialogs.Confirm(this, "Restore this version?",
+            "Your targets and their settings go back to how they were then. The current version is kept as an earlier version, so this can be undone the same way.",
+            okText: "Restore");
+        if (!ok) return;
+        try
+        {
+            Store.RestoreBackup(chosen);
+            ShowHome();
+            ShowToast($"Restored the version from {File.GetLastWriteTime(chosen):d MMM, h:mm tt}");
+        }
+        catch (Exception ex) { await Dialogs.Message(this, "Can't restore", ex.Message, error: true); }
     }
 
     // ---------- drag and drop ----------
