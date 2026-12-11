@@ -78,6 +78,19 @@ public partial class TargetView
         d.Body.Children.Add(pcRow);
 
         var rootShown = _root ?? _t.LastKnownPath;
+        var containsNote = Ui.Text("", "muted", "small");
+        containsNote.Name = "PairContainsTarget";
+        containsNote.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
+        void ShowContains()
+        {
+            var t = (pc.Text ?? "").Trim();
+            bool on = t.Length > 2 && Path.IsPathFullyQualified(t) && TargetLocator.Contains(PathUtil.Normalize(t), rootShown);
+            containsNote.IsVisible = on;
+            containsNote.Text = on ? $"The target ({rootShown}) is inside this folder: it's skipped when this pair is compared, backed up or searched." : "";
+        }
+        pc.TextChanged += (_, _) => ShowContains();
+        ShowContains();
+        d.Body.Children.Add(containsNote);
         d.Body.Children.Add(Ui.Text($"Folder in the target (inside {rootShown}; empty = the target root)", "muted"));
         var sub = new TextBox { Text = existing?.TargetSubPath ?? "", Watermark = "e.g. Photos" };
         sub.Classes.Add("mono");
@@ -118,7 +131,7 @@ public partial class TargetView
             p = PathUtil.Normalize(p);
             if (TargetLocator.CheckSubPath(sp) is string e1) { Fail(e1); return; }
             var targetFolder = sp.Length == 0 ? rootShown : Path.Combine(rootShown, sp);
-            if (TargetLocator.CheckNotNested(p, rootShown) is string e2) { Fail(e2); return; }
+            if (TargetLocator.CheckNotInside(p, rootShown) is string e2) { Fail(e2); return; }
             if (_t.Records.Any(r => r != existing && PathUtil.Cmp.Equals(r.Name, n))) { Fail("Another folder pair has this name."); return; }
             if (TargetLocator.SameDrive(p, rootShown))
             {

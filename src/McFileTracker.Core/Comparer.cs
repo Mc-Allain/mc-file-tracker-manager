@@ -77,6 +77,7 @@ public static class Comparer
     {
         var o = new ScanResult { Root = s.Root, RootExists = s.RootExists, SkippedOnlineOnly = s.SkippedOnlineOnly, SkippedLinks = s.SkippedLinks, IgnoredFolders = s.IgnoredFolders };
         o.Errors.AddRange(s.Errors);
+        o.SkippedFolders.AddRange(s.SkippedFolders);
         foreach (var (k, v) in s.Files) if (!rules.IsUnderIgnored(k, false)) o.Files[k] = v;
         foreach (var d in s.Dirs) if (!rules.IsUnderIgnored(d, true)) o.Dirs.Add(d);
         return o;

@@ -647,7 +647,7 @@ public partial class TargetView
             var who = j.Name.Length > 0 ? $"\"{j.Name}\": " : "";
             if (j.A.Length == 0 || !Path.IsPathFullyQualified(j.A) || !Directory.Exists(j.A)) { await Dialogs.Message(Win, "Path A", $"{who}Path A must be an existing folder on the PC.\n{j.A}", error: true); return; }
             if (j.BRel.Length > 0 && TargetLocator.CheckSubPath(j.BRel) is string bad) { await Dialogs.Message(Win, "Path B", who + bad, error: true); return; }
-            if (TargetLocator.CheckNotNested(j.A, _root) is string nested) { await Dialogs.Message(Win, "Path A", who + nested, error: true); return; }
+            if (TargetLocator.CheckNotInside(j.A, _root) is string nested) { await Dialogs.Message(Win, "Path A", who + nested, error: true); return; }
             var b = j.BRel.Length == 0 ? _root : Path.Combine(_root, j.BRel);
             // a custom Path B must exist; a folder pair's folder may not be backed up yet (then nothing is found)
             if (o.Kind == "custom" && !Directory.Exists(b)) { await Dialogs.Message(Win, "Path B", $"This folder isn't in the target:\n{b}", error: true); return; }
@@ -673,7 +673,8 @@ public partial class TargetView
                 var found = await Task.Run(() =>
                 {
                     SetProgressText($"Scanning {a}…");
-                    var src = Scanner.Scan(a, new ScanOptions { Rules = rulesA.WithRoot(a) }, ct, n => SetProgressText($"Scanning {a}… {n:N0} files"));
+                    // a Path A that contains the target: the target is skipped, so the backup isn't taken for PC files
+                    var src = Scanner.Scan(a, new ScanOptions { Rules = rulesA.WithRoot(a), SkipFolders = TargetLocator.SkipFor(a, root) }, ct, n => SetProgressText($"Scanning {a}… {n:N0} files"));
                     SetProgressText($"Scanning {b}…");
                     var dst = Scanner.Scan(b, new ScanOptions { Rules = rulesB.WithRoot(b), IgnoreAppFoldersAtRoot = j.BRel.Length == 0 }, ct, n => SetProgressText($"Scanning {b}… {n:N0} files"));
                     return CopyFinder.Find(CopyFinder.QueriesFor(src), dst, content, ct, SetProgressText);
@@ -701,6 +702,9 @@ public partial class TargetView
         }).ToList();
         foreach (var r in _findRows)
             if (r.CanTick && ticked.Contains((r.IgnoreKey, r.Item.Query.RelPath.ToLowerInvariant()))) r.IsChecked = true;
+        var skipped = jobs.Where(j => TargetLocator.Contains(PathUtil.Normalize(j.A), root)).Select(j => (j.Name.Length > 0 ? j.Name + ": " : "") + PathUtil.Normalize(j.A)).ToList();
+        FindNote.Text = skipped.Count == 0 ? "" : $"Path A contains the target: {root} was skipped in Path A ({string.Join("; ", skipped)}).";
+        FindNote.IsVisible = skipped.Count > 0;
         BuildPairChips(FindPairChips, _findGrouped ? results.Select(r => (r.Job.Name, r.Found.Count)).ToList() : new List<(string, int)>(), _findPairs, RebuildFind, "FindPair");
         RebuildFind();
         if (keep) { Win.ShowToast("Searched again with the changed ignore lists"); return; }

@@ -15,6 +15,8 @@ public sealed class ScanResult
     public int SkippedOnlineOnly { get; set; }
     public int SkippedLinks { get; set; }
     public int IgnoredFolders { get; set; }
+    /// <summary>Folders skipped by <see cref="ScanOptions.SkipFolders"/> (the target, inside a PC folder).</summary>
+    public List<string> SkippedFolders { get; } = new();
 }
 
 public sealed class ScanOptions
@@ -23,6 +25,8 @@ public sealed class ScanOptions
     /// <summary>Also leave out the app's own folders (_versions, _MCFileTracker) at the top level. Set when the
     /// compared folder is the target root.</summary>
     public bool IgnoreAppFoldersAtRoot { get; init; }
+    /// <summary>Exact folders (full paths) never read: the backup target when it's inside the scanned PC folder.</summary>
+    public IReadOnlyList<string> SkipFolders { get; init; } = Array.Empty<string>();
 }
 
 /// <summary>Lists files under a folder. Never follows symlinks or junctions, and skips OneDrive "online-only" files,
@@ -88,6 +92,11 @@ public static class Scanner
                 {
                     if (IsLink(e, Path.Combine(abs, e.Name))) { result.SkippedLinks++; continue; }
                     if (rel.Length == 0 && opt.IgnoreAppFoldersAtRoot && IgnoreRules.TargetRootFolders.Contains(e.Name, PathUtil.Cmp)) continue;
+                    if (opt.SkipFolders.Count > 0 && opt.SkipFolders.Contains(PathUtil.Normalize(Path.Combine(abs, e.Name)), PathUtil.Cmp))
+                    {
+                        result.SkippedFolders.Add(childRel);
+                        continue;
+                    }
                     if (opt.Rules.IgnoreFolder(childRel)) { result.IgnoredFolders++; continue; }
                     result.Dirs.Add(childRel);
                     stack.Push(childRel);

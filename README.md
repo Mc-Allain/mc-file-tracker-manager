@@ -12,6 +12,7 @@ A Windows desktop app for backing up files from your PC to an external drive. It
 - **Restores only read the backup.** Existing files on the PC are never overwritten: you choose Skip, Keep both, or Ask.
 - **Free space is checked** before every copy.
 - **Folders can't be nested.** The download path can't be inside the target, or the other way round.
+- **A folder pair's PC folder (and Find copies' Path A) may contain the target**, e.g. `D:\` with the target at `D:\Backup`. The target's folder (only that exact folder) is then skipped whenever that PC folder is read: comparing, backing up and Find copies, with a line above the results saying so. The folder pair dialog shows a note instead of an error. Still refused: a PC folder inside the target, or the target itself. Backing up never copies anything from inside the target, and the delete queue refuses a PC folder that contains it.
 - **Same-drive warning:** you're warned when the PC folder and the backup are on the same drive.
 - **Drives are recognised by their volume serial number,** not the drive letter.
 - **Symlinks, junctions and OneDrive online-only files are skipped,** so a scan never loops or downloads.

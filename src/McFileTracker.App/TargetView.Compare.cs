@@ -139,7 +139,8 @@ public partial class TargetView
         foreach (var s in sessions)
         {
             if (!Directory.Exists(s.SourceRoot)) return (null, $"\"{s.Name}\": the PC folder doesn't exist:\n{s.SourceRoot}");
-            var nested = TargetLocator.CheckNotNested(s.SourceRoot, _root);
+            // the download path may not contain the target; a folder pair may (the target is skipped)
+            var nested = s.RecordId == null ? TargetLocator.CheckNotNested(s.SourceRoot, _root) : TargetLocator.CheckNotInside(s.SourceRoot, _root);
             if (nested != null) return (null, $"\"{s.Name}\": {nested}");
         }
         return (sessions, null);
@@ -170,7 +171,7 @@ public partial class TargetView
                 // each side's rules know which folder they scan ("Within" counts from there)
                 var rules = RulesFor(session);
                 bool atRoot = session.TargetSubPath.Length == 0;
-                var srcOpts = new ScanOptions { Rules = rules.WithRoot(session.SourceRoot), IgnoreAppFoldersAtRoot = atRoot };
+                var srcOpts = new ScanOptions { Rules = rules.WithRoot(session.SourceRoot), IgnoreAppFoldersAtRoot = atRoot, SkipFolders = TargetLocator.SkipFor(session.SourceRoot, session.TargetRoot) };
                 var dstOpts = new ScanOptions { Rules = rules.WithRoot(session.TargetCompareRoot), IgnoreAppFoldersAtRoot = atRoot };
                 var r = await Task.Run(() => Comparer.Compare(session, srcOpts, dstOpts, ct, SetProgressText), ct);
                 results.Add(r);
@@ -240,6 +241,8 @@ public partial class TargetView
         {
             sb.AppendLine($"{(_results.Count > 1 ? r.Session.Name + ":  " : "")}PC  {r.Session.SourceRoot}   →   backup  {r.Session.TargetCompareRoot}");
             if (!r.Backup.RootExists) warn.Add($"\"{r.Session.TargetCompareRoot}\" doesn't exist in the target yet: everything is new, the folder is created when you back up.");
+            if (TargetLocator.Contains(r.Session.SourceRoot, r.Session.TargetRoot))
+                sb.AppendLine($"   The PC folder contains the target: {r.Session.TargetRoot} was skipped on the PC side.");
             if (TargetLocator.SameDrive(r.Session.SourceRoot, r.Session.TargetRoot)) warn.Add($"{r.Session.Name}: the PC folder is on the same drive as the backup. If that drive fails, both copies are lost.");
             int errs = r.Source.Errors.Count + r.Backup.Errors.Count;
             if (errs > 0) warn.Add($"{r.Session.Name}: {errs} folders couldn't be read (no permission or in use) and were left out. First: {r.Source.Errors.Concat(r.Backup.Errors).First()}");
@@ -582,7 +585,9 @@ public partial class TargetView
         var ticked = TickedLeaves.ToList();
         if (ticked.Count == 0) { await Dialogs.Message(Win, "Nothing ticked", "Tick the files to back up first."); return; }
 
-        var files = ticked.Select(r => new BackupFile(r.Result.Session.SourceRoot, r.Result.Session.TargetRoot, r.Result.Session.TargetSubPath, r.Item.RelPath, r.Item.Size)).ToList();
+        // never copy anything from inside the target (a PC folder may contain it; it's skipped when scanning)
+        var files = ticked.Where(r => !PathUtil.IsSameOrInside(r.SourcePath, r.Result.Session.TargetRoot))
+            .Select(r => new BackupFile(r.Result.Session.SourceRoot, r.Result.Session.TargetRoot, r.Result.Session.TargetSubPath, r.Item.RelPath, r.Item.Size)).ToList();
         var newOnes = ticked.Where(r => r.Item.Status == ItemStatus.New).ToList();
         var updates = ticked.Where(r => r.Item.Status == ItemStatus.Modified).ToList();
         var bigVideos = updates.Where(r => r.IsLargeVideoUpdate).ToList();

@@ -257,6 +257,19 @@ public static class TargetLocator
         return null;
     }
 
+    /// <summary>For folder pairs and Find copies: only a PC folder inside the target (or the target itself) is refused. A PC
+    /// folder that contains the target is fine; the target is skipped when it's read (see <see cref="SkipFor"/>).</summary>
+    public static string? CheckNotInside(string pcFolder, string targetRoot) =>
+        PathUtil.IsSameOrInside(pcFolder, targetRoot) ? "This folder is inside the backup target. Pick a folder outside it." : null;
+
+    /// <summary>True when the target is somewhere inside the PC folder (not the same folder).</summary>
+    public static bool Contains(string pcFolder, string targetRoot) =>
+        PathUtil.IsSameOrInside(targetRoot, pcFolder) && !PathUtil.IsSameOrInside(pcFolder, targetRoot);
+
+    /// <summary>The folders to skip when reading a PC folder: the target, when it's inside.</summary>
+    public static IReadOnlyList<string> SkipFor(string pcFolder, string targetRoot) =>
+        Contains(pcFolder, targetRoot) ? new[] { PathUtil.Normalize(targetRoot) } : Array.Empty<string>();
+
     /// <summary>True when the PC folder is on the same drive as the target: if that drive fails, both copies are lost.</summary>
     public static bool SameDrive(string pcFolder, string targetRoot)
     {
