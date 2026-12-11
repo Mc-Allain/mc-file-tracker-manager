@@ -8,9 +8,45 @@ using McFileTracker.Core;
 
 namespace McFileTracker.App;
 
-/// <summary>A row of the Find copies results.</summary>
-public sealed class FindRow
+/// <summary>A row of the Find copies results. Not found rows can be ticked to back them up into Path B.</summary>
+public sealed class FindRow : Observable
 {
+    /// <summary>The Path A folder the file came from.</summary>
+    public string ARoot { get; init; } = "";
+    /// <summary>Path B, relative to the target root ("" = the whole target).</summary>
+    public string BRel { get; init; } = "";
+    /// <summary>Called when the tick changes (the totals and the Back up button follow).</summary>
+    public Action? Changed { get; init; }
+
+    public bool CanTick => Item.Status == FindStatus.NotFound && !BackedUp;
+    bool _checked;
+    public bool IsChecked
+    {
+        get => _checked;
+        set
+        {
+            if (value && !CanTick) value = false;
+            if (_checked == value) return;
+            _checked = value;
+            Raise();
+            Changed?.Invoke();
+        }
+    }
+
+    string? _backedUpTo;
+    /// <summary>Where it was backed up to (relative to the target root), once it has been.</summary>
+    public string? BackedUpTo
+    {
+        get => _backedUpTo;
+        set
+        {
+            _backedUpTo = value;
+            if (value != null) { _checked = false; Raise(nameof(IsChecked)); }
+            foreach (var n in new[] { nameof(BackedUpTo), nameof(BackedUp), nameof(CanTick), nameof(StatusText), nameof(FoundAt), nameof(IsFound), nameof(IsMissingOrSimilar) }) Raise(n);
+        }
+    }
+    public bool BackedUp => _backedUpTo != null;
+
     public FindItem Item { get; init; } = null!;
     public string BRoot { get; init; } = "";
     /// <summary>The folder pair it came from (pair groups only).</summary>
@@ -19,7 +55,7 @@ public sealed class FindRow
     public string IgnoreKey { get; init; } = "";
     /// <summary>Section header for pair groups: the folder pair's name and its counts.</summary>
     public string Group { get; set; } = "";
-    public string StatusText => Item.Status switch
+    public string StatusText => BackedUp ? "Backed up ✓" : Item.Status switch
     {
         FindStatus.NotFound => "Not found",
         FindStatus.Similar => "Similar",
@@ -27,12 +63,12 @@ public sealed class FindRow
         FindStatus.FoundRenamed => "Found (renamed)",
         _ => "Same place",
     };
-    public bool IsFound => Item.Status is FindStatus.FoundElsewhere or FindStatus.FoundRenamed;
+    public bool IsFound => BackedUp || Item.Status is FindStatus.FoundElsewhere or FindStatus.FoundRenamed;
     public bool IsSamePlace => Item.Status == FindStatus.SamePlace;
-    public bool IsMissingOrSimilar => Item.Status is FindStatus.NotFound or FindStatus.Similar;
+    public bool IsMissingOrSimilar => !BackedUp && Item.Status is FindStatus.NotFound or FindStatus.Similar;
     public string PathText => Item.Query.RelPath;
     public string SizeText => PathUtil.FormatBytes(Item.Query.Size);
-    public string FoundAt => Item.Locations.Count == 0 ? (Item.Status == FindStatus.NotFound ? "not in Path B" : "")
+    public string FoundAt => BackedUp ? "backed up to " + BackedUpTo : Item.Locations.Count == 0 ? (Item.Status == FindStatus.NotFound ? "not in Path B" : "")
         : Item.Locations[0] + (Item.Locations.Count > 1 ? $"   (+{Item.Locations.Count - 1} more)" : "")
           + (Item.Status == FindStatus.Similar ? "   · same name, different size" : "");
     public string? AllLocations => Item.Locations.Count == 0 ? null : string.Join("\n", Item.Locations);
@@ -52,33 +88,35 @@ public partial class TargetView
 
     void InitFind()
     {
+        FindTypeBox.ItemsSource = new[] { "All types" }.Concat(FileTypes.Groups.Select(g => g.Name)).Append("Other").ToList();
+        FindTypeBox.SelectedIndex = 0;
         FindGrid.SelectionChanged += (_, _) => FindMenuOpening(null, new System.ComponentModel.CancelEventArgs());
         TrackCollapsedGroups(FindGrid, _findCollapsed);
-        // the tickbox on a pair's section header selects (or unselects) the rows of that pair that are shown,
-        // for the right-click actions (open, copy path, ignore, delete queue)
+        // the tickbox on a pair's section header ticks the Not found files of that pair that are shown;
+        // clicked again it unticks all of that pair's files
         _findTicks = new HeaderTicks
         {
-            ToolTip = "Select the rows of this folder pair that are shown (for the right-click actions)",
+            ToolTip = "Tick the Not found files of this folder pair that are shown (untick: all of its files)",
             State = key =>
             {
-                var rows = FindSectionRows(key);
-                int on = rows.Count(r => FindGrid.SelectedItems.Contains(r));
+                var rows = FindSectionRows(key).Where(r => r.CanTick).ToList();
+                int on = rows.Count(r => r.IsChecked);
                 return on == 0 ? false : on == rows.Count ? true : null;
             },
-            Enabled = key => FindSectionRows(key).Count > 0,
+            Enabled = key => FindSectionRows(key).Any(r => r.CanTick),
             Toggle = key =>
             {
-                var rows = FindSectionRows(key);
-                bool all = rows.Count > 0 && rows.All(r => FindGrid.SelectedItems.Contains(r));
-                foreach (var r in rows)
+                var rows = FindSectionRows(key).Where(r => r.CanTick).ToList();
+                if (rows.Count > 0 && rows.All(r => r.IsChecked))
                 {
-                    if (all) FindGrid.SelectedItems.Remove(r);
-                    else if (!FindGrid.SelectedItems.Contains(r)) FindGrid.SelectedItems.Add(r);
+                    var pair = rows[0].PairName;
+                    foreach (var r in _findRows.Where(r => r.PairName == pair)) r.IsChecked = false;
                 }
+                else foreach (var r in rows) r.IsChecked = true;
+                UpdateFindTicked();
             },
         };
         _findTicks.Attach(FindGrid);
-        FindGrid.SelectionChanged += (_, _) => _findTicks.RefreshAll();
         FindA.Text = _t.DownloadPath;
         RefreshFindSources();
     }
@@ -536,7 +574,8 @@ public partial class TargetView
         _findRows = results.SelectMany(r =>
         {
             var header = $"{r.Job.Name}   —   {Counts(r.Found)}" + (Directory.Exists(r.B) ? "" : "   (its folder isn't in the target yet)");
-            return r.Found.Select(f => new FindRow { Item = f, BRoot = r.B, PairName = r.Job.Name, Group = header, IgnoreKey = r.Job.Key });
+            return r.Found.Select(f => new FindRow { Item = f, BRoot = r.B, PairName = r.Job.Name, Group = header, IgnoreKey = r.Job.Key,
+                ARoot = PathUtil.Normalize(r.Job.A), BRel = r.Job.BRel, Changed = QueueFindTotals });
         }).ToList();
         BuildPairChips(FindPairChips, _findGrouped ? results.Select(r => (r.Job.Name, r.Found.Count)).ToList() : new List<(string, int)>(), _findPairs, RebuildFind, "FindPair");
         RebuildFind();
@@ -548,6 +587,7 @@ public partial class TargetView
     }
 
     void FindFilterClick(object? s, RoutedEventArgs e) => RebuildFind();
+    void FindTypeChanged(object? s, SelectionChangedEventArgs e) { if (IsInitialized && FindTypeBox.ItemsSource != null) RebuildFind(); }
 
     DispatcherTimer? _findSearchTimer;
     void FindSearchChanged(object? s, TextChangedEventArgs e)
@@ -568,6 +608,8 @@ public partial class TargetView
             _ => FfElsewhere.IsChecked == true,
         };
         var q = (FindSearch.Text ?? "").Trim();
+        var type = FindTypeBox.SelectedIndex > 0 ? FindTypeBox.SelectedItem as string : null;
+        if (type != null && FileTypes.GroupOf(r.Item.Query.RelPath) != type) return false;
         return status && FindPairShown(r) && (q.Length == 0 || r.PathText.Contains(q, StringComparison.OrdinalIgnoreCase) || r.Item.Locations.Any(l => l.Contains(q, StringComparison.OrdinalIgnoreCase)));
     }
 
@@ -586,7 +628,7 @@ public partial class TargetView
         }
         else FindGrid.ItemsSource = view;
         KeepInView(FindGrid, anchor, view);
-        _findTicks?.RefreshAll();
+        UpdateFindTicked();
         var pairRows = _findRows.Where(FindPairShown).ToList(); // counts and totals for the folder pairs shown
         int Count(params FindStatus[] st) => pairRows.Count(r => st.Contains(r.Item.Status));
         FfMissing.Content = $"Not found {Count(FindStatus.NotFound):N0}";
@@ -608,6 +650,11 @@ public partial class TargetView
 
     FindRow? SelectedFind => FindGrid.SelectedItem as FindRow;
 
+    /// <summary>The copy in the target a row points to: the file it was just backed up to, else the first one found.</summary>
+    string? FoundCopyPath(FindRow r) =>
+        r.BackedUp && _root != null ? Path.Combine(_root, r.BackedUpTo!)
+        : r.Item.Locations.Count > 0 ? Path.Combine(r.BRoot, r.Item.Locations[0]) : null;
+
     void FindCtxOpenPc(object? s, RoutedEventArgs e)
     {
         if (SelectedFind is FindRow r) MainWindow.OpenInExplorer(r.Item.Query.SourcePath, select: true);
@@ -615,7 +662,7 @@ public partial class TargetView
 
     void FindCtxOpenFound(object? s, RoutedEventArgs e)
     {
-        if (SelectedFind is FindRow r && r.Item.Locations.Count > 0) MainWindow.OpenInExplorer(Path.Combine(r.BRoot, r.Item.Locations[0]), select: true);
+        if (SelectedFind is FindRow r && FoundCopyPath(r) is string p) MainWindow.OpenInExplorer(p, select: true);
         else Win.ShowToast("No copy found for this file.", error: true);
     }
 
@@ -714,5 +761,43 @@ public partial class TargetView
             $"{Ui.N(foundCount, "new file is", "new files are")} already in the backup in another folder ({unticked:N0} unticked).\n" +
             $"{Ui.N(similar, "file has", "files have")} a file with the same name but another size (still ticked).\n" +
             $"{Ui.N(found.Count - foundCount - similar, "file isn't", "files aren't")} in the backup anywhere.\n\nSee the Note column for where each one is.");
+    }
+
+    // ---------- ticking Not found files ----------
+
+    bool _findTotalsQueued;
+    void QueueFindTotals()
+    {
+        if (_findTotalsQueued) return;
+        _findTotalsQueued = true;
+        Dispatcher.UIThread.Post(() => { _findTotalsQueued = false; UpdateFindTicked(); }, DispatcherPriority.Background);
+    }
+
+    /// <summary>What Back up copies: the ticked Not found files, in the folder pairs shown.</summary>
+    List<FindRow> FindTicked => _findRows.Where(r => r.IsChecked && r.CanTick && FindPairShown(r)).ToList();
+
+    void UpdateFindTicked()
+    {
+        var ticked = FindTicked;
+        int hidden = _findGrouped && !_findPairs.All ? _findRows.Count(r => r.IsChecked && r.CanTick && !FindPairShown(r)) : 0;
+        int done = _findRows.Count(r => r.BackedUp);
+        FindTickedText.Text = _findRows.Count == 0 ? "Tick Not found files to back them up into Path B"
+            : $"Ticked: {Ui.N(ticked.Count, "file", "files")} · {PathUtil.FormatBytes(ticked.Sum(r => r.Item.Query.Size))}"
+              + (hidden > 0 ? $" · {hidden:N0} more ticked in hidden pairs (not backed up)" : "")
+              + (done > 0 ? $" · {done:N0} backed up already" : "");
+        FindBackupBtn.Content = ticked.Count > 0 ? "Back up " + Ui.N(ticked.Count, "file", "files") + "…" : "Back up ticked…";
+        _findTicks?.RefreshAll();
+    }
+
+    void FindTickAllClick(object? s, RoutedEventArgs e)
+    {
+        foreach (var r in _findView.Where(r => r.CanTick)) r.IsChecked = true;
+        UpdateFindTicked();
+    }
+
+    void FindUntickAllClick(object? s, RoutedEventArgs e)
+    {
+        foreach (var r in _findRows) r.IsChecked = false;
+        UpdateFindTicked();
     }
 }

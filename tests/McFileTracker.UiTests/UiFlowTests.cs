@@ -733,21 +733,23 @@ public class UiFlowTests
             Pump();
             Assert.Equal(2, view.FindView.Select(r => r.PairName).Distinct().Count());
 
-            // the tickbox on a section header selects that pair's shown rows (for the right-click actions), and unselects them
-            Find<DataGrid>(view, "FindGrid").SelectedItems.Clear(); // an earlier step left a row selected
+            // the tickbox on a section header ticks that pair's shown Not found files, and unticks them again;
+            // a section without Not found files can't be ticked
             AvaloniaHeadlessPlatform.ForceRenderTimerTick(); Pump();
-            var fBox = view.FindHeaderTicks.Boxes().First();
-            var fSection = view.FindView.Where(r => r.Group == fBox.Key).ToList();
+            var fBoxes = view.FindHeaderTicks.Boxes().ToList();
+            var fBox = fBoxes.Single(b => view.FindView.Any(r => r.Group == b.Key && r.CanTick));
+            Assert.All(fBoxes.Where(b => b.Key != fBox.Key), b => Assert.False(b.Box.IsEnabled));
+            var fSection = view.FindView.Where(r => r.Group == fBox.Key && r.CanTick).ToList();
             fBox.Box.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Pump();
-            var fGridSel = Find<DataGrid>(view, "FindGrid").SelectedItems.Cast<FindRow>().ToList();
-            Assert.Equal(fSection.Count, fGridSel.Count);
-            Assert.All(fGridSel, r => Assert.Equal(fBox.Key, r.Group));
+            Assert.All(fSection, r => Assert.True(r.IsChecked));
+            Assert.DoesNotContain(view.FindView, r => r.Group != fBox.Key && r.IsChecked);
             Assert.True(fBox.Box.IsChecked);
+            Assert.StartsWith($"Ticked: {Ui.N(fSection.Count, "file", "files")}", Find<TextBlock>(view, "FindTickedText").Text);
             Shot(win, "13e3-find-section-tick");
             fBox.Box.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Pump();
-            Assert.Empty(Find<DataGrid>(view, "FindGrid").SelectedItems);
+            Assert.DoesNotContain(view.FindView, r => r.IsChecked);
             Assert.False(fBox.Box.IsChecked);
 
             // Compare with the pair group: one section per folder pair, chips, and Back up takes only the pairs shown

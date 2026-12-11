@@ -81,7 +81,7 @@ public partial class TargetView
     {
         var r = SelectedFind;
         FindOpenPcFile.IsEnabled = r != null && File.Exists(r.Item.Query.SourcePath);
-        FindOpenFoundFile.IsEnabled = r != null && r.Item.Locations.Count > 0 && File.Exists(Path.Combine(r.BRoot, r.Item.Locations[0]));
+        FindOpenFoundFile.IsEnabled = r != null && FoundCopyPath(r) is string p && File.Exists(p);
     }
 
     void FindOpenPcFileClick(object? s, RoutedEventArgs e)
@@ -92,7 +92,7 @@ public partial class TargetView
     async void FindOpenFoundFileClick(object? s, RoutedEventArgs e)
     {
         if (SelectedFind is not FindRow r) return;
-        if (r.Item.Locations.Count == 0) { Win.ShowToast("No copy was found for this file.", error: true); return; }
-        await OpenBackupCopy(Path.Combine(r.BRoot, r.Item.Locations[0]), "target");
+        if (FoundCopyPath(r) is not string p) { Win.ShowToast("No copy was found for this file.", error: true); return; }
+        await OpenBackupCopy(p, "target");
     }
 }

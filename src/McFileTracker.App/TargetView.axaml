@@ -220,7 +220,7 @@
           <Border DockPanel.Dock="Top" Classes="card" Padding="12" Margin="0,0,0,8">
             <StackPanel Spacing="8">
               <TextBlock Classes="muted small" TextWrapping="Wrap"
-                         Text="Checks every file in Path A against Path B and all its subfolders, to find files already backed up somewhere else, and the ones that aren't backed up anywhere. Only reads; nothing is copied or changed."/>
+                         Text="Checks every file in Path A against Path B and all its subfolders, to find files already backed up somewhere else, and the ones that aren't backed up anywhere. Searching only reads; tick Not found files and use Back up ticked… to copy them into Path B."/>
               <Grid ColumnDefinitions="140,*,Auto" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="8" RowSpacing="6">
                 <TextBlock Text="Search with" VerticalAlignment="Center" Classes="muted"/>
                 <ComboBox Grid.Column="1" x:Name="FindSourceBox" HorizontalAlignment="Stretch" MaxWidth="560" SelectionChanged="FindSourceChanged"/>
@@ -241,21 +241,30 @@
             </StackPanel>
           </Border>
           <WrapPanel DockPanel.Dock="Top" x:Name="FindPairChips" IsVisible="False" Margin="0,0,0,2"/>
-          <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" Margin="0,0,0,8">
+          <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8" Margin="0,0,0,8">
             <StackPanel Orientation="Horizontal" Spacing="6">
               <ToggleButton x:Name="FfMissing" Classes="filter" IsChecked="True" Click="FindFilterClick" Content="Not found"/>
               <ToggleButton x:Name="FfSimilar" Classes="filter" IsChecked="True" Click="FindFilterClick" Content="Similar"/>
               <ToggleButton x:Name="FfElsewhere" Classes="filter" IsChecked="True" Click="FindFilterClick" Content="Found elsewhere"/>
               <ToggleButton x:Name="FfSame" Classes="filter" Click="FindFilterClick" Content="Same place"/>
             </StackPanel>
-            <TextBox Grid.Column="2" x:Name="FindSearch" Width="240" Watermark="Search paths…" TextChanged="FindSearchChanged"/>
+            <ComboBox Grid.Column="2" x:Name="FindTypeBox" Width="130" SelectionChanged="FindTypeChanged"/>
+            <TextBox Grid.Column="3" x:Name="FindSearch" Width="240" Watermark="Search paths…" TextChanged="FindSearchChanged"/>
           </Grid>
           <Border DockPanel.Dock="Bottom" Classes="card" Padding="12,8" Margin="0,8,0,0">
-            <TextBlock x:Name="FindTotals" Classes="small muted" TextWrapping="Wrap" Text="Search first."/>
+            <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
+              <StackPanel VerticalAlignment="Center" Spacing="1">
+                <TextBlock x:Name="FindTickedText" FontWeight="SemiBold" Text="Tick Not found files to back them up into Path B"/>
+                <TextBlock x:Name="FindTotals" Classes="small muted" TextWrapping="Wrap" Text="Search first."/>
+              </StackPanel>
+              <Button Grid.Column="1" Classes="ghost small" Content="Tick all shown" Click="FindTickAllClick" ToolTip.Tip="Ticks the Not found files the filters show"/>
+              <Button Grid.Column="2" Classes="ghost small" Content="Untick all" Click="FindUntickAllClick"/>
+              <Button Grid.Column="3" x:Name="FindBackupBtn" Tag="lock" Classes="go" Content="Back up ticked…" Click="FindBackupClick"/>
+            </Grid>
           </Border>
           <Grid>
             <DataGrid x:Name="FindGrid" AutoGenerateColumns="False" HorizontalScrollBarVisibility="Auto" CanUserResizeColumns="True" CanUserSortColumns="False"
-                      SelectionMode="Extended" IsReadOnly="True" HeadersVisibility="Column">
+                      SelectionMode="Extended" IsReadOnly="False" HeadersVisibility="Column">
               <DataGrid.ContextMenu>
                 <ContextMenu Opening="FindMenuOpening">
                   <MenuItem Header="Open PC file" Click="FindOpenPcFileClick" x:Name="FindOpenPcFile"/>
@@ -275,6 +284,14 @@
                 </ContextMenu>
               </DataGrid.ContextMenu>
               <DataGrid.Columns>
+                <DataGridTemplateColumn Header="" Width="36" MinWidth="36" CanUserResize="False">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate>
+                      <CheckBox IsVisible="{Binding CanTick}" IsChecked="{Binding IsChecked, Mode=TwoWay}" HorizontalAlignment="Center" MinWidth="0" Padding="0"
+                                ToolTip.Tip="Tick to back up this file into Path B"/>
+                    </DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
                 <DataGridTemplateColumn Header="Status" Width="150" MinWidth="60">
                   <DataGridTemplateColumn.CellTemplate>
                     <DataTemplate>

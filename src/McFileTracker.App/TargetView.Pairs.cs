@@ -72,7 +72,8 @@ public sealed class HeaderTicks
 
     /// <summary>The boxes on screen now, by section (for tests).</summary>
     public IEnumerable<(string Key, CheckBox Box)> Boxes() =>
-        _headers.Select(w => w.TryGetTarget(out var h) && _boxes.TryGetValue(h, out var b) && KeyOf(h) is string k ? (k, b) : (null!, null!)).Where(x => x.Item1 != null);
+        _headers.Select(w => w.TryGetTarget(out var h) && h.IsVisible && h.GetVisualRoot() != null && _boxes.TryGetValue(h, out var b) && KeyOf(h) is string k ? (k, b) : (null!, null!))
+            .Where(x => x.Item1 != null).GroupBy(x => x.Item1).Select(g => g.Last());
 }
 
 /// <summary>Shared by Compare and Find copies for pair groups: the folder pair chips, remembering which pair sections

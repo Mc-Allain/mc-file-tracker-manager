@@ -1,11 +1,12 @@
 namespace McFileTracker.Core;
 
-/// <summary>One file to back up: from the PC folder to the same relative place in the target.</summary>
-public sealed record BackupFile(string SourceRoot, string TargetRoot, string TargetSubPath, string RelPath, long Size)
+/// <summary>One file to back up: from the PC folder to the same relative place in the target (or, with
+/// <paramref name="DestRelPath"/>, to another place under <paramref name="TargetSubPath"/>).</summary>
+public sealed record BackupFile(string SourceRoot, string TargetRoot, string TargetSubPath, string RelPath, long Size, string? DestRelPath = null)
 {
     public string SourcePath => Path.Combine(SourceRoot, RelPath);
     /// <summary>Path relative to the target root.</summary>
-    public string TargetRel => PathUtil.JoinRel(TargetSubPath, RelPath);
+    public string TargetRel => PathUtil.JoinRel(TargetSubPath, DestRelPath ?? RelPath);
     public string DestPath => Path.Combine(TargetRoot, TargetRel);
 }
 

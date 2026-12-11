@@ -159,6 +159,7 @@ public partial class TargetView
             }
             else
             {
+                if (r.BackedUp && FoundCopyPath(r) is string backedUp) { asks.Add(new QueueAsk(DeleteSide.Backup, backedUp, false, false, "")); continue; } // the copy just made
                 if (r.Item.Locations.Count == 0) { na++; continue; }
                 foreach (var loc in r.Item.Locations)
                     asks.Add(new QueueAsk(DeleteSide.Backup, Path.Combine(r.BRoot, loc), false, st == FindStatus.Similar, st == FindStatus.Similar ? "the PC file is a different version" : ""));

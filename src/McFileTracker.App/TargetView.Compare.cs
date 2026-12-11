@@ -599,15 +599,17 @@ public partial class TargetView
         await d.ShowDialog(Win);
         if (!go) return;
 
-        await RunBackup(files);
+        if (await RunBackup(files, $"Backup · {_currentSource?.Display}") != null) await RunCompare(_currentSource);
     }
 
-    async Task RunBackup(List<BackupFile> files)
+    /// <summary>Copies the files (safe copy, old versions to _versions, the large-video review), logs it, adds it to
+    /// History and shows the result. Null when it failed to run at all.</summary>
+    async Task<BackupReport?> RunBackup(List<BackupFile> files, string historyTitle)
     {
         var engine = new BackupEngine { Verify = Store.Settings.VerifyCopies, VideoLimitBytes = VideoLimitBytes };
         engine.Progress += SetProgress;
         var log = new RunLog(BackupEngine.LogPathFor(_root!, "backup"));
-        log.Add($"Target: {_t.Label} ({_root})  ·  {(_currentSource?.Display ?? "")}");
+        log.Add($"Target: {_t.Label} ({_root})  ·  {historyTitle}");
         var ct = BeginWork($"Backing up to {_t.Label}…", engine.Pause);
         BackupReport report;
         try
@@ -619,7 +621,7 @@ public partial class TargetView
             EndWork();
             log.Dispose();
             await Dialogs.Message(Win, "Backup failed", ex.Message, error: true);
-            return;
+            return null;
         }
         var took = EndWork();
 
@@ -657,7 +659,7 @@ public partial class TargetView
         var summary = $"{report.Copied.Count:N0} new, {report.Replaced.Count:N0} updated · {PathUtil.FormatBytes(report.BytesCopied)}"
             + (report.OldVideosDeleted.Count > 0 ? $" · {report.OldVideosDeleted.Count} old videos deleted" : "")
             + (report.VideosDiscarded.Count > 0 ? $" · {report.VideosDiscarded.Count} videos skipped" : "");
-        AddHistory(HistoryKind.Backup, $"Backup · {_currentSource?.Display}", summary, report.Copied.Count + report.Replaced.Count, report.BytesCopied, report.Errors.Count, report.Cancelled, log, appLog);
+        AddHistory(HistoryKind.Backup, historyTitle, summary, report.Copied.Count + report.Replaced.Count, report.BytesCopied, report.Errors.Count, report.Cancelled, log, appLog);
         NotifyIfLong(took, report.Errors.Count > 0 ? "Backup finished with errors" : report.Cancelled ? "Backup cancelled" : "Backup finished", $"{_t.Label}: {summary}", report.Errors.Count > 0);
 
         var lines = new List<string>();
@@ -667,8 +669,7 @@ public partial class TargetView
         await Dialogs.Message(Win, report.Cancelled ? "Backup cancelled" : "Backup finished",
             (report.Cancelled ? "Cancelled. Files finished before that are in the backup; nothing is half-copied.\n\n" : "") + summary + (report.Errors.Count > 0 ? $"\n{report.Errors.Count} files failed: see below." : ""),
             error: report.Errors.Count > 0, list: lines.Count > 0 ? lines : null);
-
-        await RunCompare(_currentSource);
+        return report;
     }
 
     /// <summary>Asks what to do with the old versions of large videos. True = apply the choices, false = leave them all as they were.</summary>
