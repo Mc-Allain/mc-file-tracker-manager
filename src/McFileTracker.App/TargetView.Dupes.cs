@@ -49,6 +49,7 @@ public partial class TargetView
         DupTypeBox.ItemsSource = new[] { "All types" }.Concat(FileTypes.Groups.Select(g => g.Name)).Append("Other").ToList();
         DupTypeBox.SelectedIndex = 0;
         TrackCollapsedGroups(DupGrid, _dupCollapsed);
+        GridFit.Attach(DupGrid, "dupes", new() { ["File"] = "PathText", ["Size"] = "SizeText", ["Modified"] = "ModifiedText" });
         ShowDupIgnores();
     }
 

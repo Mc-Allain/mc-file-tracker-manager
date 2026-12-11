@@ -27,8 +27,15 @@ public partial class TargetView
 {
     readonly DeleteEngine _deleter = new();
 
+    bool _dqFit;
+
     void LoadDeleteQueue()
     {
+        if (!_dqFit)
+        {
+            _dqFit = true;
+            GridFit.Attach(DqGrid, "delete-queue", new() { ["Where"] = "Where", ["Path"] = "PathText", ["Size"] = "SizeText", ["Deleted to"] = "Method", ["Note"] = "Note" });
+        }
         var recycle = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase); // once per drive, not per row
         bool Recycles(string full)
         {

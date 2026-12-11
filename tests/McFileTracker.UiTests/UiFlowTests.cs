@@ -312,7 +312,7 @@ public class UiFlowTests
             rows = ((IEnumerable<ResultRow>)cmpGrid.ItemsSource!).ToList();
             Assert.DoesNotContain(rows, r => r.Item.RelPath.StartsWith("Old"));
             Assert.Contains(rows, r => r.Item.RelPath.StartsWith("Archive")); // other "only in backup" rows stay
-            Assert.Contains(view.GetVisualDescendants().OfType<TextBlock>(), tb => tb.Text == @"\Old"); // Settings › Ignored folders
+            Assert.Contains(Avalonia.LogicalTree.LogicalExtensions.GetLogicalDescendants(Find<Border>(view, "IgnoreTable")).OfType<TextBlock>(), tb => tb.Text == @"\Old"); // Settings › Ignored folders
             t.IgnoredFolders.Remove(@"\Old"); // the restore steps below use Old\gone.txt
             store.SaveTargets();
 

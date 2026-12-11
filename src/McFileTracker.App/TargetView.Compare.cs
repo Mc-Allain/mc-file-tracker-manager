@@ -44,6 +44,9 @@ public partial class TargetView
     {
         ResultsGrid.SelectionChanged += (_, _) => CmpMenuOpening(null, new System.ComponentModel.CancelEventArgs()); // Open … items follow the row
         TrackCollapsedGroups(ResultsGrid, _cmpCollapsed);
+        // its widths are remembered with the sort (SaveGridState)
+        GridFit.Attach(ResultsGrid, "", new() { ["Status"] = "StatusText", ["Path"] = "PathText", ["Size"] = "SizeText", ["PC modified"] = "PcDate",
+            ["Backup modified"] = "BackupDate", ["Folder pair"] = "RecordName", ["Note"] = "Note" }, SaveGridState);
         // the tickbox on a pair's section header: ticks the files of that pair the filters show; unticks all of its files
         _cmpTicks = new HeaderTicks
         {

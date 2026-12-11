@@ -94,6 +94,7 @@ public partial class TargetView
         FindTypeBox.SelectedIndex = 0;
         FindGrid.SelectionChanged += (_, _) => FindMenuOpening(null, new System.ComponentModel.CancelEventArgs());
         TrackCollapsedGroups(FindGrid, _findCollapsed);
+        GridFit.Attach(FindGrid, "find", new() { ["Status"] = "StatusText", ["File in Path A"] = "PathText", ["Size"] = "SizeText", ["Found at (in Path B)"] = "FoundAt" });
         // the tickbox on a pair's section header ticks the Not found files of that pair that are shown;
         // clicked again it unticks all of that pair's files
         _findTicks = new HeaderTicks
@@ -334,14 +335,14 @@ public partial class TargetView
             + "A name (Temp, notes.txt) skips every folder or file with that name; a path with \\ (Projects\\old) is that one, counted from Path A or B, "
             + "and a leading \\ (\\notes.txt) means right inside it. * and ? are wildcards.", "muted"));
         var table = new Border { BorderThickness = new Avalonia.Thickness(1), CornerRadius = new Avalonia.CornerRadius(8), ClipToBounds = true,
-                                 HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left, Name = "FindIgnTable" };
+                                 HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch, Name = "FindIgnTable" };
         table.Bind(Border.BorderBrushProperty, table.GetResourceObservable("Line"));
         d.Body.Children.Add(new ScrollViewer { MaxHeight = 380, Content = table });
-        string cols = (many ? "150," : "") + "110,70,300,44";
+        var cols = many ? ColumnSet.For("find-ignores-pairs", new double[] { 150, 110, 70, 300, 44 }, 3) : ColumnSet.For("find-ignores", new double[] { 110, 70, 300, 44 }, 2);
 
         Control Row(int? i, string? pair, string side, string type, string rule, Action? remove)
         {
-            var g = new Grid { ColumnDefinitions = new ColumnDefinitions(cols), RowDefinitions = { new RowDefinition(GridLength.Auto) { MinHeight = 30 } } };
+            var g = i == null ? cols.Header(30) : cols.Row(30);
             int c = 0;
             void Cell(string text, params string[] cls)
             {
@@ -383,6 +384,7 @@ public partial class TargetView
         Action refreshPicker = () => { };
         void Rebuild()
         {
+            cols.Begin();
             var rows = new StackPanel();
             rows.Children.Add(Row(null, "Folder pair", "Side", "Type", "Rule", null));
             int i = 0;
@@ -425,7 +427,7 @@ public partial class TargetView
                 none.Margin = new Avalonia.Thickness(10, 8);
                 rows.Children.Add(none);
             }
-            table.Child = rows;
+            table.Child = cols.Wrap(rows);
         }
         Rebuild();
 

@@ -364,6 +364,9 @@ public partial class TargetView
     }
 
     // Settings › Ignored folders and files: one table. Fixed column widths keep each ✕ right next to its rule.
+    /// <summary>The rules table's columns: Rule and Matches share the room left, so none is hidden.</summary>
+    static ColumnSet RuleCols => ColumnSet.For("settings-rules", new[] { IgnTypeW, IgnRuleW, IgnWithinW, IgnMatchW, IgnUseW, IgnFindW, IgnSideW, IgnDupW, IgnActW }, 1, 3);
+
     const double IgnTypeW = 60, IgnRuleW = 156, IgnWithinW = 124, IgnMatchW = 170, IgnSideW = 84, IgnUseW = 110, IgnFindW = 100, IgnDupW = 96, IgnActW = 76;
 
     /// <summary>A Find side dropdown: "—" (not used in Find copies there), A, B or A + B. Picking a side turns Find copies
@@ -392,6 +395,7 @@ public partial class TargetView
 
     void LoadIgnores()
     {
+        RuleCols.Begin();
         var rows = new StackPanel();
         rows.Children.Add(IgnoreRow(null, "Type", "Rule", "Matches", header: true));
         // (below the rules: the groups table)
@@ -408,7 +412,7 @@ public partial class TargetView
             rows.Children.Add(IgnoreRow(i++, "Folder", f, "built in: the app's folder, at the target root only", muted: true));
         foreach (var f in IgnoreRules.DefaultFiles)
             rows.Children.Add(IgnoreRow(i++, "File", f, "built in: every file " + (f.Contains('*') ? "matching that" : "with that name"), muted: true));
-        IgnoreTable.Child = rows;
+        IgnoreTable.Child = RuleCols.Wrap(rows);
         LoadIgnoreGroups();
     }
 
@@ -441,7 +445,7 @@ public partial class TargetView
     /// <summary>A table row: striped, highlighted under the mouse; yours end with ✕, built-in ones with 🔒.</summary>
     Control IgnoreRow(int? index, string type, string rule, string matches, bool header = false, bool muted = false, bool? userFile = null)
     {
-        var g = new Grid { ColumnDefinitions = new ColumnDefinitions($"{IgnTypeW},{IgnRuleW},{IgnWithinW},{IgnMatchW},{IgnUseW},{IgnFindW},{IgnSideW},{IgnDupW},{IgnActW}"), RowDefinitions = { new RowDefinition(GridLength.Auto) { MinHeight = 32 } } };
+        var g = header ? RuleCols.Header(32) : RuleCols.Row(32);
         bool editing = userFile is bool uf && _editingIgnore is { } ed && ed.File == uf && ed.Rule == rule;
         TextBlock Cell(string text, int col, params string[] cls)
         {

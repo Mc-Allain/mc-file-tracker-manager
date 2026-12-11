@@ -20,6 +20,8 @@ public partial class App : Application
     public override void OnFrameworkInitializationCompleted()
     {
         Store = new DataStore();
+        ColumnSet.Settings = Store.Settings; // table column widths are remembered there
+        ColumnSet.Save = Store.SaveSettings;
         Sync = new DriveSync(Store, () => MainWindow.Current?.Volumes ?? VolumeInfo.All());
         Task.Run(() => ReadOnlyCopy.CleanUp(TimeSpan.FromDays(1))); // read-only copies of opened backup files
         ApplyTheme(Store.Settings.Theme);

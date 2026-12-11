@@ -76,19 +76,20 @@ public partial class TargetView
         d.Body.Children.Add(Ui.Text(intro ?? ((many ? "Left out of this comparison, per folder pair, " : "Left out of this comparison, ")
             + "on both sides, until the app closes. Added to what the " + (many ? "folder pairs use" : sources[0].RecordId == null ? "Settings ticks (Compare (Download path)) give" : "folder pair uses")
             + ". Backing up follows the comparison, so these aren't backed up either."), "muted"));
-        var table = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), ClipToBounds = true, HorizontalAlignment = HorizontalAlignment.Left, Name = "CmpIgnTable" };
+        var table = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), ClipToBounds = true, HorizontalAlignment = HorizontalAlignment.Stretch, Name = "CmpIgnTable" };
         table.Bind(Border.BorderBrushProperty, table.GetResourceObservable("Line"));
         d.Body.Children.Add(new ScrollViewer { MaxHeight = 380, Content = table });
         Action refreshPicker = () => { };
-        string cols = (many ? "140," : "") + "70,240,170,44";
+        var cols = many ? ColumnSet.For("cmp-ignores-pairs", new double[] { 140, 70, 240, 170, 44 }, 2) : ColumnSet.For("cmp-ignores", new double[] { 70, 240, 170, 44 }, 1);
 
         void Rebuild()
         {
+            cols.Begin();
             var rows = new StackPanel();
             int i = 0;
             Control Row(int? idx, string pair, string type, string rule, string within, Action? remove)
             {
-                var grid = new Grid { ColumnDefinitions = new ColumnDefinitions(cols), RowDefinitions = { new RowDefinition(GridLength.Auto) { MinHeight = 30 } } };
+                var grid = idx == null ? cols.Header(30) : cols.Row(30);
                 int c = 0;
                 var cells = (many ? new[] { pair } : Array.Empty<string>()).Concat(new[] { type, rule, within });
                 foreach (var text in cells)
@@ -142,7 +143,7 @@ public partial class TargetView
                 none.Margin = new Thickness(10, 8);
                 rows.Children.Add(none);
             }
-            table.Child = rows;
+            table.Child = cols.Wrap(rows);
         }
         Rebuild();
 

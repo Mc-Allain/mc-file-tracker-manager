@@ -47,12 +47,15 @@ public partial class TargetView
 
     List<Record> PairsLinkedTo(IgnoreGroup g) => IgnoreSets.PairsLinking(_t, true, g.Id);
 
+    static ColumnSet GroupCols => ColumnSet.For("settings-groups", new[] { GrpNameW, GrpRulesW, IgnUseW, IgnFindW, IgnSideW, IgnDupW, IgnActW }, 1);
+
     void LoadIgnoreGroups()
     {
+        GroupCols.Begin();
         var rows = new StackPanel();
         Control Row(int? i, IgnoreGroup? g)
         {
-            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions($"{GrpNameW},{GrpRulesW},{IgnUseW},{IgnFindW},{IgnSideW},{IgnDupW},{IgnActW}"), RowDefinitions = { new RowDefinition(GridLength.Auto) { MinHeight = 32 } } };
+            var grid = g == null ? GroupCols.Header(32) : GroupCols.Row(32);
             TextBlock Cell(string text, int col, params string[] cls)
             {
                 var t = Ui.Text(text, cls);
@@ -125,7 +128,7 @@ public partial class TargetView
             none.Margin = new Thickness(10, 8);
             rows.Children.Add(none);
         }
-        IgnoreGroupTable.Child = rows;
+        IgnoreGroupTable.Child = GroupCols.Wrap(rows);
     }
 
     async void NewIgnoreGroupClick(object? s, RoutedEventArgs e)
@@ -164,7 +167,8 @@ public partial class TargetView
         LiveWithinCheck(groupWithin, groupWithinErr);
         TextBlock? ruleHint = null;
         d.Body.Children.Add(Ui.Text("A name (node_modules, *.tmp) matches anywhere; a path with \\ counts from the compared folder (Path A or B in Find copies); a leading \\ means right inside it. * and ? are wildcards. Within (optional) limits a rule to inside those folders, e.g. Documents; Videos.", "muted", "small"));
-        var table = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), ClipToBounds = true, HorizontalAlignment = HorizontalAlignment.Left, Name = "GroupRules" };
+        var table = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), ClipToBounds = true, HorizontalAlignment = HorizontalAlignment.Stretch, Name = "GroupRules" };
+        var ruleCols = ColumnSet.For("group-editor", new double[] { 60, 170, 130, 230, 72 }, 1, 3);
         table.Bind(Border.BorderBrushProperty, table.GetResourceObservable("Line"));
         d.Body.Children.Add(new ScrollViewer { MaxHeight = 380, Content = table });
 
@@ -217,13 +221,29 @@ public partial class TargetView
 
         void Rebuild()
         {
+            ruleCols.Begin();
             var rows = new StackPanel();
             int i = 0;
             ruleEdit = withinEdit = null;
+            // a header, so the columns can be resized and fitted
+            var head = ruleCols.Header(28);
+            foreach (var (text, col) in new[] { ("Type", 0), ("Rule", 1), ("Within", 2), ("Matches", 3) })
+            {
+                var h = Ui.Text(text, "small");
+                h.FontWeight = Avalonia.Media.FontWeight.SemiBold;
+                h.VerticalAlignment = VerticalAlignment.Center;
+                h.Margin = new Thickness(10, 0, 6, 0);
+                Grid.SetColumn(h, col);
+                head.Children.Add(h);
+            }
+            var headBorder = new Border { Child = head, BorderThickness = new Thickness(0, 0, 0, 1) };
+            headBorder.Bind(Border.BackgroundProperty, headBorder.GetResourceObservable("Panel2"));
+            headBorder.Bind(Border.BorderBrushProperty, headBorder.GetResourceObservable("Line"));
+            rows.Children.Add(headBorder);
             Control Row(string type, string rule, bool file)
             {
                 bool isEditing = editing is { } ed && ed.File == file && ed.Rule == rule;
-                var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("60,170,130,230,72"), RowDefinitions = { new RowDefinition(GridLength.Auto) { MinHeight = 30 } } };
+                var grid = ruleCols.Row(30);
                 int c = 0;
                 var own = IgnoreSets.WithinOf(g, rule, file);
                 var within = IgnoreSets.EffectiveWithin(g, rule, file);
@@ -320,7 +340,7 @@ public partial class TargetView
                 none.Margin = new Thickness(10, 8);
                 rows.Children.Add(none);
             }
-            table.Child = rows;
+            table.Child = ruleCols.Wrap(rows);
         }
         Rebuild();
         groupWithin.TextChanged += (_, _) =>
@@ -492,13 +512,14 @@ public partial class TargetView
         panel.Children.Add(Ui.Text("Tick where each rule or group applies when this pair is compared or searched (also in a pair group). "
             + "Separate from the ticks in Settings, which don't apply to folder pairs. Find side: which side this pair's Find copies leaves it out of (A = the PC folder, B = the target), apart from the Custom side in Settings.", "muted", "small"));
         var rows = new StackPanel();
-        var table = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), ClipToBounds = true, HorizontalAlignment = HorizontalAlignment.Left, Child = rows, Name = "PairIgnoreTable" };
+        var pcols = ColumnSet.For("pair-ignores", new double[] { 64, 200, 150, 80, 90, 84 }, 1).Begin();
+        var table = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), ClipToBounds = true, HorizontalAlignment = HorizontalAlignment.Stretch, Child = pcols.Wrap(rows), Name = "PairIgnoreTable" };
         table.Bind(Border.BorderBrushProperty, table.GetResourceObservable("Line"));
         var picks = new List<(bool Group, string Key, CheckBox C, CheckBox F, ComboBox S)>();
         int i = 0;
         Control Row(string type, string name, string within, bool group, string key, string tagName)
         {
-            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("64,200,150,80,90,84"), RowDefinitions = { new RowDefinition(GridLength.Auto) { MinHeight = 30 } } };
+            var grid = key.Length == 0 ? pcols.Header(30) : pcols.Row(30);
             int c = 0;
             foreach (var (text, cls) in new[] { (type, i < 0 ? "small" : ""), (name, group || i < 0 ? "" : "mono"), (within, i < 0 ? "small" : within.StartsWith('(') ? "muted" : "mono") })
             {
