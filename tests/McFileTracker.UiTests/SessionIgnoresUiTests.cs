@@ -54,6 +54,7 @@ public class SessionIgnoresUiTests
             MakeFile(Path.Combine(pc, @"Photos\a.jpg"));
             MakeFile(Path.Combine(pc, @"Docs\d.txt"));
             MakeFile(Path.Combine(pc, @"Docs\keep.md"));
+            for (int n = 1; n <= 5; n++) MakeFile(Path.Combine(pc, $@"Docs\more{n}.txt"));
             MakeFile(Path.Combine(pc, @"Docs\node_modules\y.js"));
             Directory.CreateDirectory(Path.Combine(ssd, "Photos"));
             Directory.CreateDirectory(Path.Combine(ssd, "Docs"));
@@ -123,6 +124,8 @@ public class SessionIgnoresUiTests
             Assert.True(pf.GetVisualDescendants().OfType<RadioButton>().Single(r => r.Name == "IgnPickA").IsChecked); // the item's side
             pf.GetVisualDescendants().OfType<RadioButton>().Single(r => r.Name == "IgnPermanent").IsChecked = true;
             pf.GetVisualDescendants().OfType<RadioButton>().Single(r => r.Name == "IgnPickBoth").IsChecked = true;
+            Assert.True(pf.GetVisualDescendants().OfType<RadioButton>().Single(r => r.Name == "IgnIndividual").IsChecked); // one file: individual by default
+            pf.GetVisualDescendants().OfType<RadioButton>().Single(r => r.Name == "IgnNewGroup").IsChecked = true;
             await Task.Delay(100); Render(); Render();
             if (shots != null) pf.CaptureRenderedFrame()?.Save(Path.Combine(shots, "62-find-right-click-permanent.png"));
             Click(DialogButton(pf, "Ignore"));
@@ -146,9 +149,20 @@ public class SessionIgnoresUiTests
             Click(many.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "IgnTickAll"));
             Assert.All(pickItems, i => Assert.True(i.IsChecked));
             Assert.Contains("ticked", many.GetVisualDescendants().OfType<TextBlock>().Single(x => x.Name == "IgnPickCount").Text);
-            pickItems.First(i => i.Path == "d.txt").IsChecked = false;
             many.GetVisualDescendants().OfType<RadioButton>().Single(r => r.Name == "IgnPermanent").IsChecked = true;
             Render();
+            // more than 5 ticked: no individual choice, a group; 5 or fewer: individual comes back as the default
+            RadioButton ManyRadio(string n) => many.GetVisualDescendants().OfType<RadioButton>().Single(r => r.Name == n);
+            Assert.True(pickItems.Count(i => i.IsChecked) > 5);
+            Assert.False(ManyRadio("IgnIndividual").IsVisible);
+            Assert.True(ManyRadio("IgnNewGroup").IsChecked);
+            Assert.True(many.GetVisualDescendants().OfType<TextBlock>().Single(x => x.Name == "IgnTooMany").IsVisible);
+            foreach (var it in pickItems.Where(i => i.Path.StartsWith("more"))) it.IsChecked = false;
+            Assert.True(ManyRadio("IgnIndividual").IsVisible && ManyRadio("IgnIndividual").IsChecked == true);
+            foreach (var it in pickItems.Where(i => i.Path.StartsWith("more"))) it.IsChecked = true;
+            Assert.False(ManyRadio("IgnIndividual").IsVisible);
+            Assert.True(ManyRadio("IgnNewGroup").IsChecked);
+            pickItems.First(i => i.Path == "d.txt").IsChecked = false;
             var existingBox = many.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "IgnExistingGroupBox");
             existingBox.SelectedItem = keepGroup.Name;
             Render();

@@ -327,19 +327,14 @@ public class UiFlowTests
             ignF.GetVisualDescendants().OfType<RadioButton>().First(r => r.Name == "IgnPermanent").IsChecked = true;
             Shot(ignF, "10c-ignore-file-dialog");
             Pump();
-            Assert.True(ignF.GetVisualDescendants().OfType<StackPanel>().Single(x => x.Name == "IgnGroupBox").IsVisible); // files go into a group
+            Assert.True(ignF.GetVisualDescendants().OfType<StackPanel>().Single(x => x.Name == "IgnGroupBox").IsVisible);
+            Assert.True(ignF.GetVisualDescendants().OfType<RadioButton>().Single(r => r.Name == "IgnIndividual").IsChecked); // 5 or fewer: individual by default
             Click(DialogButton(ignF, "Ignore"));
-            await Until(() => t.IgnoreGroups.Any(g => g.Files.Contains(@"\new.txt")), "ignored new.txt in a group");
-            var fileGroup = t.IgnoreGroups.Single(g => g.Files.Contains(@"\new.txt"));
-            Assert.True(fileGroup.Compare && fileGroup.Name.StartsWith("Compare – "));
-            Assert.DoesNotContain(@"\new.txt", t.IgnoredFiles); // the individual list isn't touched
+            await Until(() => t.IgnoredFiles.Contains(@"\new.txt"), "ignored new.txt");
+            Assert.DoesNotContain(t.IgnoreGroups, g => g.Files.Contains(@"\new.txt"));
             rows = ((IEnumerable<ResultRow>)cmpGrid.ItemsSource!).ToList();
             Assert.DoesNotContain(rows, r => r.Item.RelPath == "new.txt");
             Assert.Contains(rows, r => r.Item.RelPath == @"Docs\report.txt");
-            // the steps below use \new.txt as an individual rule
-            t.IgnoreGroups.Remove(fileGroup);
-            t.IgnoredFiles.Add(@"\new.txt");
-            store.SaveTargets();
             Find<TextBox>(view, "IgnoreFileBox").Text = Path.Combine(stage, "Docs", "report.txt"); // full path → from the download path
             Click(view.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "Add" && b.Parent is Grid g && g.Children.Contains(Find<TextBox>(view, "IgnoreFileBox"))));
             Assert.Contains(@"Docs\report.txt", t.IgnoredFiles);

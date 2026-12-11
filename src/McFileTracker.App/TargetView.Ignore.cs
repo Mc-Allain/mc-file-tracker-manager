@@ -66,7 +66,7 @@ public partial class TargetView
 {
     /// <summary>What the right-click ignore dialog chose: the (key, rule) pairs, whether it's saved in Settings, (Find
     /// copies) the side: "A", "B" or "AB", and for files saved in Settings the group: a new name or an existing id.</summary>
-    sealed record IgnorePick(List<(string Key, string Rule)> Picks, bool Permanent, string Side, string? NewGroup = null, string? GroupId = null);
+    sealed record IgnorePick(List<(string Key, string Rule)> Picks, bool Permanent, string Side, string? NewGroup = null, string? GroupId = null, bool Individual = false);
 
     /// <summary>The ticks are drawn only for the rows in view, so thousands of items open at once. A folder row has ↑ (up
     /// one level) and ↺ (back to the suggestion); <paramref name="moved"/> is told when it changed.</summary>
@@ -157,8 +157,9 @@ public partial class TargetView
         var shown = Unfolded(all);
         var count = Ui.Text("", "muted", "small");
         count.Name = "IgnPickCount";
-        void ShowCount() => count.Text = $"{shown.Count(i => i.IsChecked):N0} of {Ui.N(shown.Count, files ? "file" : "folder", files ? "files" : "folders")} ticked"
-            + (shown.Count < all.Count ? $" ({all.Count - shown.Count:N0} folded into a folder above them)" : "");
+        Action<string>? countChanged = null;
+        void ShowCount() => countChanged?.Invoke(count.Text = $"{shown.Count(i => i.IsChecked):N0} of {Ui.N(shown.Count, files ? "file" : "folder", files ? "files" : "folders")} ticked"
+            + (shown.Count < all.Count ? $" ({all.Count - shown.Count:N0} folded into a folder above them)" : ""));
         var tickAll = Ui.Button("Tick all", "ghost small", (_, _) => { foreach (var it in shown) it.IsChecked = true; });
         var untickAll = Ui.Button("Untick all", "ghost small", (_, _) => { foreach (var it in shown) it.IsChecked = false; });
         tickAll.Name = "IgnTickAll";
@@ -263,7 +264,7 @@ public partial class TargetView
         // files saved in Settings always go into a group, so the individual list stays tidy
         TextBox? newName = null;
         ComboBox? existing = null;
-        RadioButton? asNew = null, asExisting = null;
+        RadioButton? asNew = null, asExisting = null, asIndividual = null;
         TextBlock? groupErr = null;
         var groupBox = new StackPanel { Spacing = 6, IsVisible = false, Name = "IgnGroupBox" };
         if (files)
@@ -272,6 +273,24 @@ public partial class TargetView
             var name = baseName;
             for (int i = 2; _t.IgnoreGroups.Any(g => PathUtil.Cmp.Equals(g.Name, name)); i++) name = $"{baseName} ({i})";
             asNew = new RadioButton { GroupName = "igngroup", IsChecked = true, Name = "IgnNewGroup", Content = Ui.Label("New group") };
+            // a few files may go into the individual list instead (the default then)
+            asIndividual = new RadioButton { GroupName = "igngroup", Name = "IgnIndividual", Content = Ui.Label("Individual rules (Settings › Ignored folders and files › Files)") };
+            var tooMany = Ui.Text("More than 5 files: they go into a group.", "muted", "small");
+            tooMany.Name = "IgnTooMany";
+            bool? fewBefore = null;
+            countChanged = _ =>
+            {
+                bool few = shown.Count(i => i.IsChecked) <= 5;
+                if (few == fewBefore) return;
+                fewBefore = few;
+                asIndividual.IsVisible = few;
+                tooMany.IsVisible = !few;
+                if (few) asIndividual.IsChecked = true;
+                else if (asIndividual.IsChecked == true) asNew.IsChecked = true;
+            };
+            groupBox.Children.Add(asIndividual);
+            groupBox.Children.Add(tooMany);
+            ShowCount(); // shows the individual choice (or not) for the ticks as they are
             newName = new TextBox { Text = name, Name = "IgnNewGroupName", MinWidth = 320 };
             asExisting = new RadioButton { GroupName = "igngroup", Name = "IgnExistingGroup", Content = Ui.Label("Add to an existing group"), IsEnabled = _t.IgnoreGroups.Count > 0 };
             existing = new ComboBox { ItemsSource = _t.IgnoreGroups.Select(g => g.Name).ToList(), SelectedIndex = _t.IgnoreGroups.Count > 0 ? 0 : -1, Name = "IgnExistingGroupBox", MinWidth = 320, IsEnabled = _t.IgnoreGroups.Count > 0 };
@@ -325,7 +344,8 @@ public partial class TargetView
         d.AddButton("Ignore", "accent", () =>
         {
             string? groupName = null, groupId = null;
-            if (files && perm.IsChecked == true)
+            bool individual = files && perm.IsChecked == true && asIndividual!.IsChecked == true && asIndividual.IsVisible;
+            if (files && perm.IsChecked == true && !individual)
             {
                 if (asExisting!.IsChecked == true && existing!.SelectedIndex >= 0) groupId = _t.IgnoreGroups[existing.SelectedIndex].Id;
                 else
@@ -344,7 +364,7 @@ public partial class TargetView
                 var rule = byName?.IsChecked == true ? PathUtil.NameOf(it.Path) : IgnoreRules.PathRule(it.Path);
                 if (seen.Add((it.Key, rule.ToLowerInvariant()))) picks.Add((it.Key, rule));
             }
-            result = new IgnorePick(picks, perm.IsChecked == true, sAB?.IsChecked == true ? "AB" : sB?.IsChecked == true ? "B" : "A", groupName, groupId);
+            result = new IgnorePick(picks, perm.IsChecked == true, sAB?.IsChecked == true ? "AB" : sB?.IsChecked == true ? "B" : "A", groupName, groupId, individual);
             d.Close();
         }, isDefault: true);
         await d.ShowDialog(Win);
@@ -556,7 +576,7 @@ public partial class TargetView
             if (added == 0) { Win.ShowToast("Already ignored."); return; }
             message = "Ignoring in this result: " + Names(picked);
         }
-        else if (files)
+        else if (files && !picked.Individual)
         {
             var (g, added) = FilesIntoGroup(picked);
             foreach (var key in picked.Picks.Select(p => p.Key).Distinct())
@@ -569,7 +589,7 @@ public partial class TargetView
         }
         else
         {
-            var list = _t.IgnoredFolders;
+            var list = files ? _t.IgnoredFiles : _t.IgnoredFolders;
             var have = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var x in list) have.TryAdd(x, x);
             var names = new List<string>();
@@ -577,13 +597,13 @@ public partial class TargetView
             {
                 bool isNew = !have.TryGetValue(rule, out var stored);
                 if (isNew) { list.Add(rule); have[rule] = stored = rule; }
-                var rk = IgnoreSets.FolderKey(stored!);
+                var rk = IgnoreSets.RuleKey(stored!, files);
                 var rec = CmpRecordOf(key) is string id ? _t.Records.FirstOrDefault(x => x.Id == id) : null;
                 bool used;
                 if (rec == null)
                 {
-                    used = !isNew && IgnoreSets.UseOf(_t, stored!, false).Compare;
-                    if (!used) IgnoreSets.SetUse(_t, stored!, false, compare: true);
+                    used = !isNew && IgnoreSets.UseOf(_t, stored!, files).Compare;
+                    if (!used) IgnoreSets.SetUse(_t, stored!, files, compare: true);
                 }
                 else
                 {
@@ -802,7 +822,7 @@ public partial class TargetView
                 }
             message = "Ignoring in this search: " + Names(picked);
         }
-        else if (files)
+        else if (files && !picked.Individual)
         {
             var (g, added) = FilesIntoGroup(picked);
             foreach (var key in picked.Picks.Select(p => p.Key).Distinct())
@@ -822,7 +842,7 @@ public partial class TargetView
         }
         else
         {
-            var list = _t.IgnoredFolders;
+            var list = files ? _t.IgnoredFiles : _t.IgnoredFolders;
             var have = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var x in list) have.TryAdd(x, x);
             var names = new List<string>();
@@ -834,17 +854,17 @@ public partial class TargetView
                 {
                     list.Add(rule);
                     have[rule] = stored = rule;
-                    IgnoreSets.SetUse(_t, rule, false, compare: false, find: rec == null, findSide: rec == null ? picked.Side : "A");
+                    IgnoreSets.SetUse(_t, rule, files, compare: false, find: rec == null, findSide: rec == null ? picked.Side : "A");
                 }
                 else if (rec == null)
                 {
-                    var use = IgnoreSets.UseOf(_t, stored!, false);
-                    IgnoreSets.SetUse(_t, stored!, false, find: true, findSide: Widen(use.Find, use.FindSide));
+                    var use = IgnoreSets.UseOf(_t, stored!, files);
+                    IgnoreSets.SetUse(_t, stored!, files, find: true, findSide: Widen(use.Find, use.FindSide));
                 }
                 if (rec != null)
                 {
                     // a folder pair: its own link and side; Settings' Custom tick and side stay as they are
-                    var rk = IgnoreSets.FolderKey(stored!);
+                    var rk = IgnoreSets.RuleKey(stored!, files);
                     var link = IgnoreSets.LinkOf(rec, false, rk);
                     IgnoreSets.SetLink(rec, false, rk, compare: link?.Compare ?? false, find: true, findSide: Widen(link?.Find == true, link?.FindSide ?? "A"));
                 }
