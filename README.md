@@ -11,6 +11,7 @@ A Windows desktop app for backing up files from your PC to an external drive. It
 - **Files only in the backup** (deleted from the PC) are shown and never cleaned up by the app. You can delete files yourself through the delete queue, always after confirming.
 - **Restores only read the backup.** Existing files on the PC are never overwritten: you choose Skip, Keep both, or Ask.
 - **Free space is checked** before every copy.
+- **Download path question:** opening a target without a download path asks for one. **Don't show again for this target** stops that question for that target only (set it any time with Change… on the Download path bar). Comparing the download path, Restore and Create folders still ask, since they need it.
 - **Folders can't be nested.** The download path can't be inside the target, or the other way round.
 - **A folder pair's PC folder (and Find copies' Path A) may contain the target**, e.g. `D:\` with the target at `D:\Backup`. The target's folder (only that exact folder) is then skipped whenever that PC folder is read: comparing, backing up and Find copies, with a line above the results saying so. The folder pair dialog shows a note instead of an error. Still refused: a PC folder inside the target, or the target itself. Backing up never copies anything from inside the target, and the delete queue refuses a PC folder that contains it.
 - **Same-drive warning:** you're warned when the PC folder and the backup are on the same drive.

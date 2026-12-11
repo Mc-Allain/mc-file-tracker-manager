@@ -19,6 +19,8 @@ public sealed class Target
     public string LastKnownPath { get; set; } = "";
     /// <summary>The PC folder files are restored into and staged in for backup. Empty until chosen.</summary>
     public string DownloadPath { get; set; } = "";
+    /// <summary>"Don't show again" on the download path question when this target is opened.</summary>
+    public bool SkipDownloadPrompt { get; set; }
     /// <summary>Folders the user chose to ignore for this target (names, relative paths, wildcards * and ?).</summary>
     public List<string> IgnoredFolders { get; set; } = new();
     /// <summary>The user's ignored files: a name (anywhere) or a path from the compared folder (that file only).</summary>

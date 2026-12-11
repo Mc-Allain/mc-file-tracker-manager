@@ -31,8 +31,8 @@ public partial class TargetView : UserControl, IPage
         UpdateLocation(Win.Volumes);
         AttachedToVisualTree += (_, _) =>
         {
-            if (string.IsNullOrEmpty(_t.DownloadPath))
-                DispatcherTimer.RunOnce(async () => await AskDownloadPath(firstTime: true), TimeSpan.FromMilliseconds(150));
+            if (string.IsNullOrEmpty(_t.DownloadPath) && !_t.SkipDownloadPrompt)
+                DispatcherTimer.RunOnce(async () => await AskDownloadPath(firstTime: true, onOpen: true), TimeSpan.FromMilliseconds(150));
         };
     }
 
@@ -119,13 +119,31 @@ public partial class TargetView : UserControl, IPage
     void OpenDownloadClick(object? s, RoutedEventArgs e) => MainWindow.OpenInExplorer(_t.DownloadPath);
     async void ChangeDownloadClick(object? s, RoutedEventArgs e) => await AskDownloadPath(firstTime: false);
 
-    async Task AskDownloadPath(bool firstTime)
+    /// <param name="onOpen">asked because the target was opened: "Don't show again" is offered (per target); an action that
+    /// needs the path asks anyway</param>
+    async Task AskDownloadPath(bool firstTime, bool onOpen = false)
     {
         if (firstTime)
         {
-            var go = await Dialogs.Confirm(Win, "Pick this target's download path",
-                $"Each target has its own download path: a folder on your PC.\n\n• Files you restore from \"{_t.Label}\" are copied there.\n• Put files you want to back up there, then compare it with the target to see what's missing.\n\nYou can change it later.",
-                okText: "Pick folder…", cancelText: "Later");
+            var d = new DialogWindow("Pick this target's download path", 520);
+            d.Body.Children.Add(Ui.Text((onOpen ? "" : "Pick a download path to continue.\n\n")
+                + $"Each target has its own download path: a folder on your PC.\n\n• Files you restore from \"{_t.Label}\" are copied there.\n• Put files you want to back up there, then compare it with the target to see what's missing.\n\nYou can change it later."));
+            CheckBox? skip = null;
+            if (onOpen)
+            {
+                skip = new CheckBox { Content = Ui.Label("Don't show again for this target"), Name = "SkipDownloadPrompt" };
+                ToolTip.SetTip(skip, "You can still set it with Change… on the Download path bar.");
+                d.SetFooterLeft(skip);
+            }
+            bool go = false;
+            d.AddButton("Later", "ghost", () => d.Close(), isCancel: true);
+            d.AddButton("Pick folder…", "accent", () => { go = true; d.Close(); }, isDefault: true);
+            await d.ShowDialog(Win);
+            if (skip?.IsChecked == true && !_t.SkipDownloadPrompt)
+            {
+                _t.SkipDownloadPrompt = true;
+                Store.SaveTargets();
+            }
             if (!go) return;
         }
         while (true)
