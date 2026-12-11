@@ -72,8 +72,20 @@ public sealed class Record
     public string PcFolder { get; set; } = "";
     /// <summary>Folder inside the target, relative to the target root ("" = the root itself).</summary>
     public string TargetSubPath { get; set; } = "";
-    /// <summary>Ignore groups linked to this folder pair: used whenever it's compared or searched.</summary>
+    /// <summary>The ignore rules and groups this folder pair uses, each with its own Compare / Find copies ticks
+    /// (separate from the ticks in Settings, which never reach folder pairs).</summary>
+    public List<PairIgnoreLink> IgnoreLinks { get; set; } = new();
+    /// <summary>Older versions linked groups here (both uses); moved into <see cref="IgnoreLinks"/> when loaded.</summary>
     public List<string> IgnoreGroupIds { get; set; } = new();
+}
+
+/// <summary>A rule (key "folder:rule" / "file:rule") or a group (its id) used by a folder pair, and where.</summary>
+public sealed class PairIgnoreLink
+{
+    public bool Group { get; set; }
+    public string Key { get; set; } = "";
+    public bool Compare { get; set; } = true;
+    public bool Find { get; set; } = true;
 }
 
 /// <summary>Where an ignore rule or group is used.</summary>

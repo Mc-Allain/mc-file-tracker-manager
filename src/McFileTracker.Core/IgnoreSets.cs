@@ -1,12 +1,34 @@
 namespace McFileTracker.Core;
 
-/// <summary>Works out which of a target's ignore rules apply where. A rule or group applies when it's ticked for
-/// Compare (comparing, backing up, the restore tree) or Find copies; a group linked to a folder pair also applies
-/// whenever that pair is compared or searched. The built-in rules always apply (they're part of <see cref="IgnoreRules"/>).</summary>
+/// <summary>Works out which of a target's ignore rules apply where. Without a folder pair (the download path, the
+/// restore tree, Search whole backup, Find copies Custom) the rules and groups ticked in Settings apply. A folder pair
+/// uses only what's linked to it, with its own Compare / Find copies ticks. The built-in rules always apply.</summary>
 public static class IgnoreSets
 {
     public static string FolderKey(string rule) => "folder:" + rule;
     public static string FileKey(string rule) => "file:" + rule;
+    public static string RuleKey(string rule, bool file) => file ? FileKey(rule) : FolderKey(rule);
+
+    // ---------- folder pair links ----------
+
+    public static PairIgnoreLink? LinkOf(Record pair, bool group, string key) =>
+        pair.IgnoreLinks.FirstOrDefault(l => l.Group == group && l.Key == key);
+
+    /// <summary>Sets a pair's ticks for a rule or group; with both off the link goes.</summary>
+    public static void SetLink(Record pair, bool group, string key, bool compare, bool find)
+    {
+        pair.IgnoreLinks.RemoveAll(l => l.Group == group && l.Key == key);
+        if (compare || find) pair.IgnoreLinks.Add(new PairIgnoreLink { Group = group, Key = key, Compare = compare, Find = find });
+    }
+
+    /// <summary>The folder pairs that use a rule or group (either tick).</summary>
+    public static List<Record> PairsLinking(Target t, bool group, string key) =>
+        t.Records.Where(r => r.IgnoreLinks.Any(l => l.Group == group && l.Key == key)).ToList();
+
+    public static void Unlink(Target t, bool group, string key)
+    {
+        foreach (var r in t.Records) r.IgnoreLinks.RemoveAll(l => l.Group == group && l.Key == key);
+    }
 
     public static IgnoreUse UseOf(Target t, string rule, bool file) =>
         t.IgnoreUsage.TryGetValue(file ? FileKey(rule) : FolderKey(rule), out var u) ? u : new IgnoreUse();
@@ -35,17 +57,22 @@ public static class IgnoreSets
         if (w.Length == 0) g.Within.Remove(key); else g.Within[key] = w;
     }
 
-    /// <summary>When a rule is renamed or removed, its usage goes with it.</summary>
+    /// <summary>When a rule is renamed or removed, its usage and its folder pair links go with it.</summary>
     public static void MoveUse(Target t, string oldRule, string? newRule, bool file)
     {
-        var oldKey = file ? FileKey(oldRule) : FolderKey(oldRule);
-        if (!t.IgnoreUsage.Remove(oldKey, out var u) || newRule == null) return;
-        t.IgnoreUsage[file ? FileKey(newRule) : FolderKey(newRule)] = u;
+        var oldKey = RuleKey(oldRule, file);
+        if (t.IgnoreUsage.Remove(oldKey, out var u) && newRule != null) t.IgnoreUsage[RuleKey(newRule, file)] = u;
+        foreach (var r in t.Records)
+            foreach (var l in r.IgnoreLinks.Where(l => !l.Group && l.Key == oldKey).ToList())
+            {
+                if (newRule == null) r.IgnoreLinks.Remove(l);
+                else l.Key = RuleKey(newRule, file);
+            }
     }
 
-    /// <summary>The groups linked to a folder pair (that still exist).</summary>
+    /// <summary>The groups a folder pair uses (either tick), that still exist.</summary>
     public static List<IgnoreGroup> LinkedGroups(Target t, Record? pair) =>
-        pair == null ? new() : pair.IgnoreGroupIds.Select(id => t.IgnoreGroups.FirstOrDefault(g => g.Id == id)).Where(g => g != null).Cast<IgnoreGroup>().ToList();
+        pair == null ? new() : pair.IgnoreLinks.Where(l => l.Group).Select(l => t.IgnoreGroups.FirstOrDefault(g => g.Id == l.Key)).Where(g => g != null).Cast<IgnoreGroup>().ToList();
 
     /// <summary>The rules for comparing (and backing up) the given folder pair, or the download path when null.
     /// Use <see cref="IgnoreRules.WithRoot"/> with the scanned folder so "Within" rules know where they are.</summary>
@@ -57,13 +84,12 @@ public static class IgnoreSets
             .Concat((sessionFolders ?? Array.Empty<string>()).Select(r => new IgnoreSpec(r, false)))
             .Concat((sessionFiles ?? Array.Empty<string>()).Select(r => new IgnoreSpec(r, true))));
 
-    /// <summary>The rules that apply (with their "Within"), from the target's list, its ticked groups and the pair's linked groups.</summary>
+    /// <summary>The rules that apply (with their "Within"). Without a pair: the rules and groups ticked in Settings.
+    /// With a pair: only the rules and groups linked to it and ticked there for this use.</summary>
     public static List<IgnoreSpec> Collect(Target t, Record? pair, bool find)
     {
-        var specs = new List<IgnoreSpec>();
-        foreach (var r in t.IgnoredFolders) { var u = UseOf(t, r, false); if (Used(u, find)) specs.Add(new IgnoreSpec(r, false, u.Within)); }
-        foreach (var r in t.IgnoredFiles) { var u = UseOf(t, r, true); if (Used(u, find)) specs.Add(new IgnoreSpec(r, true, u.Within)); }
-        var groups = t.IgnoreGroups.Where(g => find ? g.Find : g.Compare).Concat(LinkedGroups(t, pair)).Distinct();
+        var (rules, groups) = Used(t, pair, find);
+        var specs = rules.Select(x => new IgnoreSpec(x.Rule, x.File, UseOf(t, x.Rule, x.File).Within)).ToList();
         foreach (var g in groups)
         {
             specs.AddRange(g.Folders.Select(r => new IgnoreSpec(r, false, EffectiveWithin(g, r, false))));
@@ -72,9 +98,29 @@ public static class IgnoreSets
         return specs.Distinct().ToList();
     }
 
-    /// <summary>Names of the groups that apply (ticked for this use, or linked to the pair), for summaries.</summary>
-    public static List<string> GroupNames(Target t, Record? pair, bool find) =>
-        t.IgnoreGroups.Where(g => find ? g.Find : g.Compare).Concat(LinkedGroups(t, pair)).Distinct().Select(g => g.Name).ToList();
+    /// <summary>The target's own rules and the groups that apply for this use (see <see cref="Collect"/>).</summary>
+    public static (List<(string Rule, bool File)> Rules, List<IgnoreGroup> Groups) Used(Target t, Record? pair, bool find)
+    {
+        var all = t.IgnoredFolders.Select(r => (r, false)).Concat(t.IgnoredFiles.Select(r => (r, true))).ToList();
+        if (pair == null)
+            return (all.Where(x => Used(UseOf(t, x.Item1, x.Item2), find)).ToList(), t.IgnoreGroups.Where(g => find ? g.Find : g.Compare).ToList());
+        bool On(PairIgnoreLink l) => find ? l.Find : l.Compare;
+        var rules = all.Where(x => LinkOf(pair, false, RuleKey(x.Item1, x.Item2)) is { } l && On(l)).ToList();
+        var groups = t.IgnoreGroups.Where(g => LinkOf(pair, true, g.Id) is { } l && On(l)).ToList();
+        return (rules, groups);
+    }
+
+    /// <summary>Names of the groups that apply for this use, for summaries.</summary>
+    public static List<string> GroupNames(Target t, Record? pair, bool find) => Used(t, pair, find).Groups.Select(g => g.Name).ToList();
+
+    /// <summary>"Dev junk + 3 rules" (what applies for this use), or "" when nothing does.</summary>
+    public static string Describe(Target t, Record? pair, bool find)
+    {
+        var (rules, groups) = Used(t, pair, find);
+        var parts = groups.Select(g => g.Name).ToList();
+        if (rules.Count > 0) parts.Add(rules.Count == 1 ? "1 rule" : $"{rules.Count} rules");
+        return string.Join(" + ", parts);
+    }
 
     static bool Used(IgnoreUse u, bool find) => find ? u.Find : u.Compare;
 
@@ -88,13 +134,26 @@ public static class IgnoreSets
         Find = false,
     };
 
-    /// <summary>Adds the starter group to a target that never had it. Returns true when it was added.</summary>
-    public static bool EnsureStarter(Target t)
+    /// <summary>Fills in what older settings files don't have, and moves old group links (both uses) into the pair's links.</summary>
+    public static void Normalize(Target t)
     {
         t.IgnoreUsage ??= new();
         t.IgnoreGroups ??= new();
-        foreach (var r in t.Records) r.IgnoreGroupIds ??= new();
         foreach (var g in t.IgnoreGroups) { g.Within ??= new(); g.GroupWithin ??= ""; }
+        foreach (var r in t.Records)
+        {
+            r.IgnoreLinks ??= new();
+            r.IgnoreGroupIds ??= new();
+            foreach (var id in r.IgnoreGroupIds)
+                if (LinkOf(r, true, id) == null) r.IgnoreLinks.Add(new PairIgnoreLink { Group = true, Key = id, Compare = true, Find = true });
+            r.IgnoreGroupIds.Clear();
+        }
+    }
+
+    /// <summary>Adds the starter group to a target that never had it. Returns true when it was added.</summary>
+    public static bool EnsureStarter(Target t)
+    {
+        Normalize(t);
         if (t.StarterGroupsAdded) return false;
         if (!t.IgnoreGroups.Any(g => PathUtil.Cmp.Equals(g.Name, "Dev junk"))) t.IgnoreGroups.Add(StarterGroup());
         t.StarterGroupsAdded = true;

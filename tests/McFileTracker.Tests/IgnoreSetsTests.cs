@@ -53,18 +53,36 @@ public class IgnoreSetsTests
         Assert.False(starter.Compare || starter.Find); // changes nothing until ticked
         Assert.False(IgnoreSets.ForCompare(t, photos).IgnoreFolder("node_modules"));
 
-        photos.IgnoreGroupIds.Add(starter.Id); // linked to Photos: there in both, not elsewhere
+        IgnoreSets.SetLink(photos, true, starter.Id, compare: true, find: true); // linked to Photos: there in both, not elsewhere
         Assert.True(IgnoreSets.ForCompare(t, photos).IgnoreFolder("node_modules"));
         Assert.True(IgnoreSets.ForFind(t, photos).IgnoreFile("x.tmp"));
         Assert.False(IgnoreSets.ForCompare(t, docs).IgnoreFolder("node_modules"));
         Assert.False(IgnoreSets.ForCompare(t).IgnoreFolder("node_modules"));
         Assert.Equal(new[] { "Dev junk" }, IgnoreSets.GroupNames(t, photos, find: false));
 
+        // a group ticked in Settings applies when no pair is involved (Find copies Custom), never to a folder pair
         var raw = new IgnoreGroup { Name = "Raw", Files = { "*.cr2" }, Compare = false, Find = true };
         t.IgnoreGroups.Add(raw);
-        Assert.True(IgnoreSets.ForFind(t, docs).IgnoreFile("a.cr2"));
-        Assert.False(IgnoreSets.ForCompare(t, docs).IgnoreFile("a.cr2"));
-        Assert.Equal(new[] { "Raw", "Dev junk" }, IgnoreSets.GroupNames(t, photos, find: true));
+        Assert.True(IgnoreSets.ForFind(t, null).IgnoreFile("a.cr2"));
+        Assert.False(IgnoreSets.ForFind(t, docs).IgnoreFile("a.cr2"));
+        Assert.Equal(new[] { "Dev junk" }, IgnoreSets.GroupNames(t, photos, find: true));
+        // a pair's own ticks: a rule for Compare only, separate from its Settings ticks
+        t.IgnoredFolders.Add("Temp");
+        IgnoreSets.SetUse(t, "Temp", false, compare: false, find: false); // off in Settings
+        IgnoreSets.SetLink(docs, false, IgnoreSets.FolderKey("Temp"), compare: true, find: false);
+        Assert.True(IgnoreSets.ForCompare(t, docs).IgnoreFolder("Temp"));
+        Assert.False(IgnoreSets.ForFind(t, docs).IgnoreFolder("Temp"));
+        Assert.False(IgnoreSets.ForCompare(t).IgnoreFolder("Temp"));
+        Assert.Equal("1 rule", IgnoreSets.Describe(t, docs, find: false));
+        Assert.Equal("Dev junk", IgnoreSets.Describe(t, photos, find: false));
+        // renaming the rule keeps the link; removing it unlinks it
+        t.IgnoredFolders[t.IgnoredFolders.IndexOf("Temp")] = "Tmp";
+        IgnoreSets.MoveUse(t, "Temp", "Tmp", false);
+        Assert.True(IgnoreSets.ForCompare(t, docs).IgnoreFolder("Tmp"));
+        t.IgnoredFolders.Remove("Tmp");
+        IgnoreSets.MoveUse(t, "Tmp", null, false);
+        Assert.Empty(docs.IgnoreLinks);
+        Assert.Equal(new[] { photos }, IgnoreSets.PairsLinking(t, true, starter.Id));
 
         // a real comparison of each pair uses its own links
         d.File(@"pc\Photos\node_modules\x.js");
@@ -95,7 +113,7 @@ public class IgnoreSetsTests
 
         var g = new IgnoreGroup { Name = "Raw", Folders = { "RAW" }, Find = true };
         t.IgnoreGroups.Add(g);
-        photos.IgnoreGroupIds.Add(g.Id);
+        photos.IgnoreGroupIds.Add(g.Id); // the way older versions linked groups: moved into the pair's links when read
         IgnoreSets.SetUse(t, "x", false, find: true);
         t.IgnoredFolders.Add("x");
 
@@ -103,12 +121,14 @@ public class IgnoreSetsTests
         TargetTransfer.Export(new[] { t }, file);
         var back = TargetTransfer.Read(file).Single();
         Assert.Equal("Raw", back.IgnoreGroups.Single().Name);
-        Assert.Equal(g.Id, back.Records.Single(r => r.Name == "Photos").IgnoreGroupIds.Single());
+        var link = back.Records.Single(r => r.Name == "Photos").IgnoreLinks.Single();
+        Assert.True(link.Group && link.Key == g.Id && link.Compare && link.Find);
+        Assert.Empty(back.Records.Single(r => r.Name == "Photos").IgnoreGroupIds);
         Assert.True(IgnoreSets.UseOf(back, "x", false).Find);
 
         DriveCopy.Write(d.P("ssd"), t, null);
         var saved = DriveCopy.Read(d.P("ssd"))!;
-        Assert.Equal(g.Id, saved.Target.Records.Single(r => r.Name == "Photos").IgnoreGroupIds.Single());
+        Assert.Equal(g.Id, saved.Target.Records.Single(r => r.Name == "Photos").IgnoreLinks.Single().Key);
         Assert.True(saved.Target.IgnoreGroups.Single().Find);
 
         // an old settings file without groups gets the starter once when loaded

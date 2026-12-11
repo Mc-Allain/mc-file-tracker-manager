@@ -91,11 +91,14 @@ public class IgnoreGroupsUiTests
             recList.SelectedItem = ((List<RecordRow>)recList.ItemsSource!).First(r => r.Name == "Photos");
             Click(view.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "Edit" && b.IsEffectivelyVisible));
             var pd = await WaitDialog("Edit folder pair");
-            pd.GetVisualDescendants().OfType<CheckBox>().Single(c => c.Tag as string == "link:Dev junk").IsChecked = true;
+            pd.GetVisualDescendants().OfType<CheckBox>().Single(c => c.Tag as string == "pair-compare:group:Dev junk").IsChecked = true;
+            pd.GetVisualDescendants().OfType<CheckBox>().Single(c => c.Tag as string == "pair-find:group:Dev junk").IsChecked = true;
+            if (shots != null) { Render(); pd.CaptureRenderedFrame()?.Save(Path.Combine(shots, "55-pair-ignores.png")); }
             Click(DialogButton(pd, "Save"));
             Click(DialogButton(await WaitDialog("Same drive"), "Save anyway"));
             await Until(() => DialogWindow.Open.Count == 0, "pair saved");
-            Assert.Equal(new[] { devJunk.Id }, photos.IgnoreGroupIds);
+            var pl = Assert.Single(photos.IgnoreLinks);
+            Assert.True(pl.Group && pl.Key == devJunk.Id && pl.Compare && pl.Find);
             Assert.Contains("ignores: Dev junk", ((List<RecordRow>)recList.ItemsSource!).First(r => r.Name == "Photos").Line);
 
             // ---- Compare the pair group: node_modules is left out for Photos only
@@ -123,9 +126,9 @@ public class IgnoreGroupsUiTests
             Assert.Contains(view.FindView, r => r.PairName == "Docs" && r.PathText.StartsWith("node_modules"));
             Render();
             var summary = view.FindControl<StackPanel>("FindIgnoreGroup")!.GetVisualDescendants().OfType<TextBlock>().Single(x => x.Name == "FindIgnoreSummary").Text;
-            Assert.Contains("Photos links Dev junk", summary);
+            Assert.Contains("Uses: Photos: Dev junk", summary);
 
-            // ---- tick Dev junk for Find copies in Settings: now Docs leaves it out too
+            // ---- tick Dev junk for Find copies in Settings: that's for Custom only, so Docs (a folder pair) still has it
             Tab("TabSettings");
             Render();
             gFind = view.FindControl<Border>("IgnoreGroupTable")!.GetVisualDescendants().OfType<CheckBox>().Single(c => c.Tag as string == "group-find:Dev junk");
@@ -135,7 +138,9 @@ public class IgnoreGroupsUiTests
             Assert.False(devJunk.Compare);
             Tab("TabFind");
             Click(view.FindControl<Button>("FindBtn")!);
-            await Until(() => !view.IsBusy && view.FindView.Count > 0 && view.FindView.All(r => !r.PathText.StartsWith("node_modules")), "find with group");
+            await Until(() => !view.IsBusy && view.FindView.Count > 0, "find with group ticked");
+            Assert.Contains(view.FindView, r => r.PairName == "Docs" && r.PathText.StartsWith("node_modules"));
+            Assert.DoesNotContain(view.FindView, r => r.PairName == "Photos" && r.PathText.StartsWith("node_modules"));
 
             // ---- a new group (Compare only by default) with a file rule
             Tab("TabSettings");
@@ -154,8 +159,8 @@ public class IgnoreGroupsUiTests
             var pics = t.IgnoreGroups.Single(g => g.Name == "Pictures");
             Assert.Equal(new[] { "*.jpg" }, pics.Files);
             Assert.True(pics.Compare && !pics.Find);
-            // the comparison was filtered again at once (no new scan): a.jpg is gone
-            Assert.DoesNotContain(CmpLeaves(), r => r.Item.RelPath == "a.jpg");
+            // a group ticked in Settings doesn't reach folder pairs: a.jpg is still in the pair comparison
+            Assert.Contains(CmpLeaves(), r => r.Item.RelPath == "a.jpg");
 
             // ---- a single rule ticked for Find copies
             view.FindControl<TextBox>("IgnoreFileBox")!.Text = "d.txt";
@@ -170,7 +175,8 @@ public class IgnoreGroupsUiTests
             Shot("52-settings-ticks");
             Tab("TabFind");
             Click(view.FindControl<Button>("FindBtn")!);
-            await Until(() => !view.IsBusy && view.FindView.Count > 0 && view.FindView.All(r => r.PathText != "d.txt"), "find with rule");
+            await Until(() => !view.IsBusy && view.FindView.Count > 0, "find with rule ticked");
+            Assert.Contains(view.FindView, r => r.PathText == "d.txt"); // Settings ticks are for Custom, not folder pairs
 
             // ---- deleting a linked group unlinks it (after asking)
             Tab("TabSettings");
@@ -180,7 +186,7 @@ public class IgnoreGroupsUiTests
             Assert.Contains(del.GetVisualDescendants().OfType<TextBlock>(), tb => (tb.Text ?? "").Contains("Photos"));
             Click(DialogButton(del, "Delete group"));
             await Until(() => DialogWindow.Open.Count == 0, "group deleted");
-            Assert.Empty(photos.IgnoreGroupIds);
+            Assert.Empty(photos.IgnoreLinks);
             Assert.DoesNotContain(t.IgnoreGroups, g => g.Name == "Dev junk");
 
             // ---- the Within box points out a bad value as you type
@@ -202,6 +208,10 @@ public class IgnoreGroupsUiTests
             Assert.Contains("Docs", tableTexts);
             Assert.Contains("every folder with that name, within Docs", tableTexts);
             Shot("53-within");
+            // folder pairs use it only when linked: both pairs, Compare only
+            IgnoreSets.SetLink(docs, false, IgnoreSets.FolderKey("node_modules"), compare: true, find: false);
+            IgnoreSets.SetLink(photos, false, IgnoreSets.FolderKey("node_modules"), compare: true, find: false);
+            store.SaveTargets();
             Tab("TabCompare");
             Click(view.FindControl<Button>("CompareBtn")!);
             await Until(() => !view.IsBusy && view.FindControl<DataGrid>("ResultsGrid")!.ItemsSource is Avalonia.Collections.DataGridCollectionView && CmpLeaves().Count > 0, "compare with within");

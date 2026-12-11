@@ -9,7 +9,7 @@ namespace McFileTracker.App;
 /// <summary>Settings › Ignore groups: named sets of rules, ticked for Compare and/or Find copies, or linked to folder pairs.</summary>
 public partial class TargetView
 {
-    const double GrpNameW = 200, GrpRulesW = 374;
+    const double GrpNameW = 190, GrpRulesW = 300;
 
     // hints shown with the Within boxes
     internal const string WithinTip = "Only inside these folders, counted from them. Examples:\n  Documents\n  Documents; Videos\n  Documents\\Projects\n  Photos*\n  *  (anywhere)";
@@ -45,7 +45,7 @@ public partial class TargetView
         + $"{Ui.N(g.Folders.Count, "folder", "folders")}, {Ui.N(g.Files.Count, "file", "files")}"
         + (g.Folders.Count + g.Files.Count > 0 ? ": " + string.Join(", ", g.Folders.Concat(g.Files).Take(6)) + (g.Folders.Count + g.Files.Count > 6 ? ", …" : "") : "");
 
-    List<Record> PairsLinkedTo(IgnoreGroup g) => _t.Records.Where(r => r.IgnoreGroupIds.Contains(g.Id)).ToList();
+    List<Record> PairsLinkedTo(IgnoreGroup g) => IgnoreSets.PairsLinking(_t, true, g.Id);
 
     void LoadIgnoreGroups()
     {
@@ -69,7 +69,9 @@ public partial class TargetView
             var border = new Border { Child = grid };
             if (g == null)
             {
-                Cell("Group", 0, "small"); Cell("Rules", 1, "small"); Cell("Compare", 2, "small"); Cell("Find copies", 3, "small");
+                Cell("Group", 0, "small"); Cell("Rules", 1, "small");
+                foreach (var h in new[] { Cell("Compare (Download path)", 2, "small"), Cell("Find copies (Custom)", 3, "small") })
+                { h.TextWrapping = Avalonia.Media.TextWrapping.Wrap; h.TextTrimming = Avalonia.Media.TextTrimming.None; h.Margin = new Thickness(10, 4, 6, 4); }
                 border.Bind(Border.BackgroundProperty, border.GetResourceObservable("Panel2"));
                 border.BorderThickness = new Thickness(0, 0, 0, 1);
                 border.Bind(Border.BorderBrushProperty, border.GetResourceObservable("Line"));
@@ -87,8 +89,8 @@ public partial class TargetView
                 grid.Children.Add(b);
                 return b;
             }
-            Tick(g.Compare, 2, "group-compare:" + g.Name, "Use this group in every comparison, backup and the Restore tree", on => { g.Compare = on; IgnoreUseChanged(true, on); LoadIgnoreGroups(); });
-            Tick(g.Find, 3, "group-find:" + g.Name, "Use this group in every Find copies search", on => { g.Find = on; IgnoreUseChanged(false, false); LoadIgnoreGroups(); });
+            Tick(g.Compare, 2, "group-compare:" + g.Name, "Use when comparing the download path (and in the Restore tree and Search whole backup). Folder pairs have their own ticks.", on => { g.Compare = on; IgnoreUseChanged(true, on); LoadIgnoreGroups(); });
+            Tick(g.Find, 3, "group-find:" + g.Name, "Use in Find copies with Custom (Path A / Path B typed in). Folder pairs have their own ticks.", on => { g.Find = on; IgnoreUseChanged(false, false); LoadIgnoreGroups(); });
             var edit = Ui.Button("✎", "plain small", async (_, _) => await EditIgnoreGroup(g));
             edit.Tag = "group-edit:" + g.Name;
             ToolTip.SetTip(edit, $"Edit {g.Name}");
@@ -462,7 +464,7 @@ public partial class TargetView
             + (linked.Count > 0 ? $"\n\nIt's linked to {Ui.N(linked.Count, "folder pair", "folder pairs")}, which are unlinked: {string.Join(", ", linked.Select(r => r.Name))}." : ""),
             okText: "Delete group");
         if (!ok) return;
-        foreach (var r in linked) r.IgnoreGroupIds.Remove(g.Id);
+        IgnoreSets.Unlink(_t, true, g.Id);
         _t.IgnoreGroups.Remove(g);
         Store.SaveTargets();
         LoadIgnoreGroups();
@@ -471,19 +473,80 @@ public partial class TargetView
         ShowIgnoreBoxes(FindSource);
     }
 
-    /// <summary>The folder pair dialog's "Ignore groups" section: a tick per group (ticked = linked).</summary>
-    (Control View, Func<List<string>> Chosen) GroupLinkPicker(Record? existing)
+    /// <summary>The folder pair dialog's "Ignore rules for this pair": every rule and group of the target, each with
+    /// this pair's own Compare / Find copies ticks (separate from the ticks in Settings).</summary>
+    (Control View, Func<List<PairIgnoreLink>> Chosen) PairIgnorePicker(Record? existing)
     {
         var panel = new StackPanel { Spacing = 4 };
-        panel.Children.Add(Ui.Text("Ignore groups linked to this pair (used whenever it's compared or searched)", "muted"));
-        var boxes = new List<(IgnoreGroup G, CheckBox B)>();
-        foreach (var g in _t.IgnoreGroups)
+        panel.Children.Add(Ui.Text("Ignore rules for this pair", "muted"));
+        panel.Children.Add(Ui.Text("Tick where each rule or group applies when this pair is compared or searched (also in a pair group). "
+            + "Separate from the ticks in Settings, which don't apply to folder pairs.", "muted", "small"));
+        var rows = new StackPanel();
+        var table = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), ClipToBounds = true, HorizontalAlignment = HorizontalAlignment.Left, Child = rows, Name = "PairIgnoreTable" };
+        table.Bind(Border.BorderBrushProperty, table.GetResourceObservable("Line"));
+        var picks = new List<(bool Group, string Key, CheckBox C, CheckBox F)>();
+        int i = 0;
+        Control Row(string type, string name, string within, bool group, string key, string tagName)
         {
-            var b = new CheckBox { Content = Ui.Label($"{g.Name}   ({GroupSummary(g)})"), IsChecked = existing?.IgnoreGroupIds.Contains(g.Id) == true, Tag = "link:" + g.Name };
-            boxes.Add((g, b));
-            panel.Children.Add(b);
+            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("64,200,150,80,90"), RowDefinitions = { new RowDefinition(GridLength.Auto) { MinHeight = 30 } } };
+            int c = 0;
+            foreach (var (text, cls) in new[] { (type, i < 0 ? "small" : ""), (name, group || i < 0 ? "" : "mono"), (within, i < 0 ? "small" : within.StartsWith('(') ? "muted" : "mono") })
+            {
+                var t = Ui.Text(text, cls.Length > 0 ? new[] { cls } : Array.Empty<string>());
+                t.TextWrapping = Avalonia.Media.TextWrapping.NoWrap;
+                t.TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis;
+                t.VerticalAlignment = VerticalAlignment.Center;
+                t.Margin = new Thickness(10, 0, 6, 0);
+                ToolTip.SetTip(t, text);
+                Grid.SetColumn(t, c++);
+                grid.Children.Add(t);
+            }
+            var border = new Border { Child = grid };
+            if (key.Length == 0)
+            {
+                foreach (var (text, col) in new[] { ("Compare", 3), ("Find copies", 4) })
+                {
+                    var h = Ui.Text(text, "small");
+                    h.VerticalAlignment = VerticalAlignment.Center;
+                    h.Margin = new Thickness(10, 0, 6, 0);
+                    h.FontWeight = Avalonia.Media.FontWeight.SemiBold;
+                    Grid.SetColumn(h, col);
+                    grid.Children.Add(h);
+                }
+                foreach (var t in grid.Children.OfType<TextBlock>()) t.FontWeight = Avalonia.Media.FontWeight.SemiBold;
+                border.Bind(Border.BackgroundProperty, border.GetResourceObservable("Panel2"));
+                border.BorderThickness = new Thickness(0, 0, 0, 1);
+                border.Bind(Border.BorderBrushProperty, border.GetResourceObservable("Line"));
+                return border;
+            }
+            var link = existing == null ? null : IgnoreSets.LinkOf(existing, group, key);
+            CheckBox Tick(bool on, int col, string tag)
+            {
+                var b = new CheckBox { IsChecked = on, Tag = tag, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, MinWidth = 0, Padding = new Thickness(0) };
+                Grid.SetColumn(b, col);
+                grid.Children.Add(b);
+                return b;
+            }
+            var cb = Tick(link?.Compare == true, 3, "pair-compare:" + tagName);
+            var fb = Tick(link?.Find == true, 4, "pair-find:" + tagName);
+            ToolTip.SetTip(cb, "Use when this pair is compared and backed up");
+            ToolTip.SetTip(fb, "Use when this pair is searched in Find copies");
+            picks.Add((group, key, cb, fb));
+            border.Bind(Border.BackgroundProperty, border.GetResourceObservable(i++ % 2 == 1 ? "Panel2" : "Panel"));
+            return border;
         }
-        if (boxes.Count == 0) panel.Children.Add(Ui.Text("No ignore groups yet: make them in Settings › Ignore groups.", "muted", "small"));
-        return (panel, () => boxes.Where(x => x.B.IsChecked == true).Select(x => x.G.Id).ToList());
+        i = -1;
+        rows.Children.Add(Row("Type", "Rule / group", "Within", false, "", ""));
+        i = 0;
+        foreach (var r in _t.IgnoredFolders)
+            rows.Children.Add(Row("Folder", r, IgnoreSets.UseOf(_t, r, false).Within is { Length: > 0 } w ? w : "(anywhere)", false, IgnoreSets.FolderKey(r), "folder:" + r));
+        foreach (var r in _t.IgnoredFiles)
+            rows.Children.Add(Row("File", r, IgnoreSets.UseOf(_t, r, true).Within is { Length: > 0 } w ? w : "(anywhere)", false, IgnoreSets.FileKey(r), "file:" + r));
+        foreach (var g in _t.IgnoreGroups)
+            rows.Children.Add(Row("Group", $"{g.Name}  ({Ui.N(g.Folders.Count + g.Files.Count, "rule", "rules")})", g.GroupWithin.Length > 0 ? g.GroupWithin : "(per rule)", true, g.Id, "group:" + g.Name));
+        if (picks.Count == 0) panel.Children.Add(Ui.Text("No rules or groups yet: add them in Settings › Ignored folders and files.", "muted", "small"));
+        else panel.Children.Add(new ScrollViewer { MaxHeight = 260, Content = table });
+        return (panel, () => picks.Where(x => x.C.IsChecked == true || x.F.IsChecked == true)
+            .Select(x => new PairIgnoreLink { Group = x.Group, Key = x.Key, Compare = x.C.IsChecked == true, Find = x.F.IsChecked == true }).ToList());
     }
 }

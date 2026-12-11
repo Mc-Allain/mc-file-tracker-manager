@@ -20,6 +20,15 @@ public partial class TargetView
 
     // ---------- records ----------
 
+    /// <summary>"   · ignores: Dev junk + 3 rules" for the folder pairs list (or "" when the pair uses none).</summary>
+    string PairIgnoresText(Record r)
+    {
+        var c = IgnoreSets.Describe(_t, r, find: false);
+        var f = IgnoreSets.Describe(_t, r, find: true);
+        if (c.Length == 0 && f.Length == 0) return "";
+        return "   · ignores: " + (c == f ? c : $"compare {(c.Length > 0 ? c : "none")}, find copies {(f.Length > 0 ? f : "none")}");
+    }
+
     void LoadRecords()
     {
         var root = _root ?? _t.LastKnownPath;
@@ -27,7 +36,7 @@ public partial class TargetView
         {
             Record = r,
             Line = $"{r.PcFolder}   →   {(r.TargetSubPath.Length == 0 ? root : Path.Combine(root, r.TargetSubPath))}"
-                + (IgnoreSets.LinkedGroups(_t, r) is { Count: > 0 } lg ? "   · ignores: " + string.Join(", ", lg.Select(g => g.Name)) : ""),
+                + PairIgnoresText(r),
             Warning = !Directory.Exists(r.PcFolder) ? "The PC folder doesn't exist." : null,
         }).ToList();
         RecordsEmpty.IsVisible = _t.Records.Count == 0;
@@ -88,7 +97,7 @@ public partial class TargetView
         subRow.Children.Add(subBrowse);
         d.Body.Children.Add(subRow);
         d.Body.Children.Add(Ui.Text("The folder in the target doesn't have to exist yet: it's created when you first back up.", "muted", "small"));
-        var (linkView, chosenGroups) = GroupLinkPicker(existing);
+        var (linkView, chosenLinks) = PairIgnorePicker(existing);
         d.Body.Children.Add(linkView);
 
         var err = Ui.Err("");
@@ -117,13 +126,14 @@ public partial class TargetView
                 if (!ok) return;
             }
             var r = existing ?? new Record();
-            var oldLinks = r.IgnoreGroupIds.ToList();
+            var before = IgnoreSets.Collect(_t, r, find: false);
             r.Name = n;
             r.PcFolder = p;
             r.TargetSubPath = sp;
-            r.IgnoreGroupIds = chosenGroups();
-            linksRemoved = oldLinks.Except(r.IgnoreGroupIds).Any();
-            linksAdded = r.IgnoreGroupIds.Except(oldLinks).Any();
+            r.IgnoreLinks = chosenLinks();
+            var after = IgnoreSets.Collect(_t, r, find: false);
+            linksRemoved = before.Except(after).Any();
+            linksAdded = after.Except(before).Any();
             if (existing == null) _t.Records.Add(r);
             Store.SaveTargets();
             saved = true;
@@ -341,7 +351,7 @@ public partial class TargetView
     }
 
     // Settings › Ignored folders and files: one table. Fixed column widths keep each ✕ right next to its rule.
-    const double IgnTypeW = 60, IgnRuleW = 190, IgnWithinW = 150, IgnMatchW = 250, IgnUseW = 76, IgnFindW = 90, IgnActW = 80;
+    const double IgnTypeW = 58, IgnRuleW = 170, IgnWithinW = 140, IgnMatchW = 210, IgnUseW = 120, IgnFindW = 110, IgnActW = 76;
 
     // the row being edited (only one at a time), what's typed in it, and why it couldn't be saved
     (bool File, string Rule)? _editingIgnore;
@@ -428,8 +438,9 @@ public partial class TargetView
         var c2 = Cell(matches, 3, header ? extra : extra.Append("small").ToArray());
         if (header)
         {
-            var c3 = Cell("Compare", 4, extra);
-            var c4 = Cell("Find copies", 5, extra);
+            var c3 = Cell("Compare (Download path)", 4, extra);
+            var c4 = Cell("Find copies (Custom)", 5, extra);
+            foreach (var h in new[] { c3, c4 }) { h.TextWrapping = Avalonia.Media.TextWrapping.Wrap; h.TextTrimming = Avalonia.Media.TextTrimming.None; h.Margin = new Avalonia.Thickness(10, 4, 6, 4); }
             foreach (var c in new[] { c0, c1, cW, c2, c3, c4 }) c.FontWeight = Avalonia.Media.FontWeight.SemiBold;
         }
         else if (userFile is bool uf2)
@@ -445,8 +456,8 @@ public partial class TargetView
                 g.Children.Add(b);
                 return b;
             }
-            Tick(use.Compare, 4, "use-compare:" + rule, "Use in Compare, backup and the Restore tree", on => { IgnoreSets.SetUse(_t, rule, uf2, compare: on); IgnoreUseChanged(true, on); });
-            Tick(use.Find, 5, "use-find:" + rule, "Use in every Find copies search of this target", on => { IgnoreSets.SetUse(_t, rule, uf2, find: on); IgnoreUseChanged(false, false); });
+            Tick(use.Compare, 4, "use-compare:" + rule, "Use when comparing the download path (and in the Restore tree and Search whole backup). Folder pairs have their own ticks.", on => { IgnoreSets.SetUse(_t, rule, uf2, compare: on); IgnoreUseChanged(true, on); });
+            Tick(use.Find, 5, "use-find:" + rule, "Use in Find copies with Custom (Path A / Path B typed in). Folder pairs have their own ticks.", on => { IgnoreSets.SetUse(_t, rule, uf2, find: on); IgnoreUseChanged(false, false); });
         }
         else if (muted && type.Length > 0)
         {
@@ -599,7 +610,9 @@ public partial class TargetView
 
     async Task RemoveIgnore(string rule, bool file)
     {
-        bool ok = await Dialogs.Confirm(Win, "Stop ignoring?", $"{(file ? "The file" : "The folder")} rule \"{rule}\" is removed: it will be included in comparisons again.", okText: "Remove rule");
+        var pairs = IgnoreSets.PairsLinking(_t, false, IgnoreSets.RuleKey(rule, file));
+        bool ok = await Dialogs.Confirm(Win, "Stop ignoring?", $"{(file ? "The file" : "The folder")} rule \"{rule}\" is removed: it will be included in comparisons again."
+            + (pairs.Count > 0 ? $"\n\nIt's used by {Ui.N(pairs.Count, "folder pair", "folder pairs")}, which stop using it: {string.Join(", ", pairs.Select(x => x.Name))}." : ""), okText: "Remove rule");
         if (!ok) return;
         (file ? _t.IgnoredFiles : _t.IgnoredFolders).Remove(rule);
         IgnoreSets.MoveUse(_t, rule, null, file);

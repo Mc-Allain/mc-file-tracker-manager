@@ -125,9 +125,7 @@ public static class TargetTransfer
             t.Presets ??= new();
             t.IgnoredFolders ??= new();
             t.IgnoredFiles ??= new();
-            t.IgnoreUsage ??= new();
-            t.IgnoreGroups ??= new();
-            foreach (var r in t.Records) r.IgnoreGroupIds ??= new();
+            IgnoreSets.Normalize(t);
             if (t.VideoLimitMb < 1) t.VideoLimitMb = 200;
             if (string.IsNullOrWhiteSpace(t.Label)) t.Label = "Imported target";
         }

@@ -317,7 +317,7 @@ public partial class TargetView
         var headers = _results.ToDictionary(r => r, r =>
             $"{r.Session.Name}   —   New {r.Count(ItemStatus.New) + r.Count(ItemStatus.NewFolder):N0} · Modified {r.Count(ItemStatus.Modified):N0} · "
             + $"Unchanged {r.Count(ItemStatus.Unchanged):N0} · Only in backup {r.Count(ItemStatus.OnlyInBackup) + r.Count(ItemStatus.OnlyInBackupFolder):N0}"
-            + (IgnoreSets.GroupNames(_t, _t.Records.FirstOrDefault(x => x.Id == r.Session.RecordId), find: false) is { Count: > 0 } gn ? "   · ignores: " + string.Join(", ", gn) : ""));
+            + (IgnoreSets.Describe(_t, _t.Records.FirstOrDefault(x => x.Id == r.Session.RecordId), find: false) is { Length: > 0 } ig ? "   · ignores: " + ig : ""));
         _groupPair.Clear();
         foreach (var (r, h) in headers) _groupPair[h] = r.Session.Name;
         foreach (var row in _rows)
