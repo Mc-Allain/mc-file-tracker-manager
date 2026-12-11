@@ -62,7 +62,7 @@ public sealed class IgnoreRules
             var kind = r[0] == '\\' ? Kind.TopLevel : r.Contains('\\') ? Kind.Path : Kind.Name;
             var pattern = Glob(kind == Kind.TopLevel ? r[1..] : r);
             var within = ParseWithin(spec.Within);
-            if (within.Count > 0)
+            if (within.Count > 0 && !IsAnywhere(spec.Within))
             {
                 _within.Add(new WithinRule(spec.File, kind, pattern,
                     within.Select(w => w.Split('\\', StringSplitOptions.RemoveEmptyEntries).Select(Glob).ToArray()).ToArray()));
@@ -89,7 +89,10 @@ public sealed class IgnoreRules
     public static List<string> ParseWithin(string? within) =>
         (within ?? "").Split(';').Select(w => w.Trim().Replace('/', '\\').Trim('\\').Trim()).Where(w => w.Length > 0).Distinct(PathUtil.Cmp).ToList();
 
-    public static string CleanWithin(string? within) => string.Join("; ", ParseWithin(within));
+    public static string CleanWithin(string? within) => IsAnywhere(within) ? "*" : string.Join("; ", ParseWithin(within));
+
+    /// <summary>"*" as a Within means anywhere (used to override a group's Within for one rule).</summary>
+    public static bool IsAnywhere(string? within) => ParseWithin(within).Contains("*");
 
     /// <summary>Checks a "Within" list: an error, or null when it's fine (empty is fine).</summary>
     public static string? ValidateWithin(string? within)

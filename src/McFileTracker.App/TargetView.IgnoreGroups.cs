@@ -11,8 +11,38 @@ public partial class TargetView
 {
     const double GrpNameW = 200, GrpRulesW = 374;
 
+    // hints shown with the Within boxes
+    internal const string WithinTip = "Only inside these folders, counted from them. Examples:\n  Documents\n  Documents; Videos\n  Documents\\Projects\n  Photos*\n  *  (anywhere)";
+    internal const string WithinHint = "Within: folder names, separated by ; e.g. Documents; Videos. The compared folder or folders inside it, not above it. * = anywhere.";
+    const string GroupWithinHint = "Used by every rule in this group that has no Within of its own.";
+    static string RuleWithinHint(IgnoreGroup g) =>
+        $"A rule's Within: empty = the group's ({(g.GroupWithin.Length > 0 ? g.GroupWithin : "anywhere")}); its own Within overrides the group's; * = anywhere.";
+
+    /// <summary>A Within box's check as you type: the reason under it, or nothing.</summary>
+    internal static void LiveWithinCheck(TextBox box, TextBlock error)
+    {
+        void Check()
+        {
+            var e = IgnoreRules.ValidateWithin(box.Text);
+            error.Text = e ?? "";
+            error.IsVisible = e != null;
+        }
+        box.TextChanged += (_, _) => Check();
+        Check();
+    }
+
+    internal static TextBlock WithinError(string name)
+    {
+        var t = Ui.Text("", "small");
+        t.Name = name;
+        t.Bind(TextBlock.ForegroundProperty, t.GetResourceObservable("Danger"));
+        t.IsVisible = false;
+        return t;
+    }
+
     static string GroupSummary(IgnoreGroup g) =>
-        $"{Ui.N(g.Folders.Count, "folder", "folders")}, {Ui.N(g.Files.Count, "file", "files")}"
+        (g.GroupWithin.Length > 0 ? $"within {g.GroupWithin} · " : "")
+        + $"{Ui.N(g.Folders.Count, "folder", "folders")}, {Ui.N(g.Files.Count, "file", "files")}"
         + (g.Folders.Count + g.Files.Count > 0 ? ": " + string.Join(", ", g.Folders.Concat(g.Files).Take(6)) + (g.Folders.Count + g.Files.Count > 6 ? ", …" : "") : "");
 
     List<Record> PairsLinkedTo(IgnoreGroup g) => _t.Records.Where(r => r.IgnoreGroupIds.Contains(g.Id)).ToList();
@@ -109,6 +139,18 @@ public partial class TargetView
         d.Body.Children.Add(Ui.Text("Name", "muted"));
         var nameBox = new TextBox { Text = g.Name, Name = "GroupName" };
         d.Body.Children.Add(nameBox);
+        // the group's own Within: for every rule here without one
+        bool groupWithinChanged = false;
+        d.Body.Children.Add(Ui.Text("Within (for the whole group)", "muted"));
+        var groupWithin = new TextBox { Text = g.GroupWithin, Name = "GroupWithinAll", Watermark = "Within (optional), e.g. Documents; Videos" };
+        groupWithin.Classes.Add("mono");
+        ToolTip.SetTip(groupWithin, WithinTip);
+        d.Body.Children.Add(groupWithin);
+        var groupWithinErr = WithinError("GroupWithinAllErr");
+        d.Body.Children.Add(groupWithinErr);
+        d.Body.Children.Add(Ui.Text(GroupWithinHint, "muted", "small"));
+        LiveWithinCheck(groupWithin, groupWithinErr);
+        TextBlock? ruleHint = null;
         d.Body.Children.Add(Ui.Text("A name (node_modules, *.tmp) matches anywhere; a path with \\ counts from the compared folder (Path A or B in Find copies); a leading \\ means right inside it. * and ? are wildcards. Within (optional) limits a rule to inside those folders, e.g. Documents; Videos.", "muted", "small"));
         var table = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), ClipToBounds = true, HorizontalAlignment = HorizontalAlignment.Left, Name = "GroupRules" };
         table.Bind(Border.BorderBrushProperty, table.GetResourceObservable("Line"));
@@ -171,8 +213,11 @@ public partial class TargetView
                 bool isEditing = editing is { } ed && ed.File == file && ed.Rule == rule;
                 var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("60,170,130,230,72"), RowDefinitions = { new RowDefinition(GridLength.Auto) { MinHeight = 30 } } };
                 int c = 0;
-                var within = IgnoreSets.WithinOf(g, rule, file);
-                foreach (var (text, cls) in new[] { (type, ""), (rule, "mono"), (within.Length > 0 ? within : "(anywhere)", within.Length > 0 ? "mono" : "muted"), (DescribeRule(rule, file, within), "small") })
+                var own = IgnoreSets.WithinOf(g, rule, file);
+                var within = IgnoreSets.EffectiveWithin(g, rule, file);
+                // its own Within, or the group's (grey), or anywhere
+                var shown = own.Length > 0 ? (own == "*" ? "* (anywhere)" : own) : g.GroupWithin.Length > 0 ? g.GroupWithin + " (group)" : "(anywhere)";
+                foreach (var (text, cls) in new[] { (type, ""), (rule, "mono"), (shown, own.Length > 0 ? "mono" : "muted"), (DescribeRule(rule, file, within), "small") })
                 {
                     var t = Ui.Text(text, cls.Length > 0 ? new[] { cls } : Array.Empty<string>());
                     t.TextWrapping = Avalonia.Media.TextWrapping.NoWrap;
@@ -206,7 +251,8 @@ public partial class TargetView
                         return b;
                     }
                     ruleEdit = Box(editRule, "GroupEditRule", 1, "");
-                    withinEdit = Box(editWithin, "GroupEditWithin", 2, "(anywhere)");
+                    withinEdit = Box(editWithin, "GroupEditWithin", 2, "(empty = the group's)");
+                    ToolTip.SetTip(withinEdit, WithinTip);
                     var re = ruleEdit;
                     Avalonia.Threading.Dispatcher.UIThread.Post(() => { re.Focus(); re.SelectAll(); });
                     var save = Ui.Button("✓", "plain small", (_, _) => SaveEdit());
@@ -265,6 +311,17 @@ public partial class TargetView
             table.Child = rows;
         }
         Rebuild();
+        groupWithin.TextChanged += (_, _) =>
+        {
+            if (IgnoreRules.ValidateWithin(groupWithin.Text) != null) return;
+            var w = IgnoreRules.CleanWithin(groupWithin.Text);
+            if (w == g.GroupWithin) return;
+            g.GroupWithin = w;
+            groupWithinChanged = true;
+            Store.SaveTargets();
+            Rebuild();
+            if (ruleHint != null) ruleHint.Text = RuleWithinHint(g);
+        };
 
         var add = new Border { Padding = new Thickness(10), CornerRadius = new CornerRadius(8) };
         add.Bind(Border.BackgroundProperty, add.GetResourceObservable("Panel2"));
@@ -274,8 +331,8 @@ public partial class TargetView
         form.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { Ui.Text("+ Add", "h"), kindFolder, kindFile } });
         var ruleBox = new TextBox { Watermark = "e.g. node_modules, Projects\\old, *.tmp or \\notes.txt", Name = "GroupRuleBox" };
         ruleBox.Classes.Add("mono");
-        var withinBox = new TextBox { Watermark = "Within (optional): Documents; Videos", Name = "GroupWithinBox", Width = 220 };
-        ToolTip.SetTip(withinBox, "Only inside these folders (the compared folder or folders inside it), separated by ;");
+        var withinBox = new TextBox { Watermark = "Within (empty = the group's)", Name = "GroupWithinBox", Width = 220 };
+        ToolTip.SetTip(withinBox, WithinTip);
         var err = Ui.Err("");
         err.IsVisible = false;
         void AddNow()
@@ -313,6 +370,11 @@ public partial class TargetView
         Grid.SetColumn(browse, 2); r2.Children.Add(browse);
         Grid.SetColumn(addBtn, 3); r2.Children.Add(addBtn);
         form.Children.Add(r2);
+        var withinBoxErr = WithinError("GroupWithinBoxErr");
+        form.Children.Add(withinBoxErr);
+        LiveWithinCheck(withinBox, withinBoxErr);
+        ruleHint = Ui.Text(RuleWithinHint(g), "muted", "small");
+        form.Children.Add(ruleHint);
         form.Children.Add(err);
         add.Child = form;
         d.Body.Children.Add(add);
@@ -378,6 +440,7 @@ public partial class TargetView
         if (newName.Length > 0 && newName != g.Name && !_t.IgnoreGroups.Any(x => x != g && PathUtil.Cmp.Equals(x.Name, newName))) g.Name = newName;
         Store.SaveTargets();
         LoadIgnoreGroups();
+        if (groupWithinChanged) removed = true; // the rules now count elsewhere: compare again
         if (added || removed)
         {
             // only matters for comparing when the group is used there (ticked, or linked to a pair)

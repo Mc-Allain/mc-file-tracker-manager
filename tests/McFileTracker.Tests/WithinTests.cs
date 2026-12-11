@@ -99,4 +99,30 @@ public class WithinTests
         Assert.False(IgnoreSets.ForCompare(t2).WithRoot(@"C:\Pictures").IgnoreFolder("bin"));
         Assert.True(IgnoreSets.ForCompare(t2).WithRoot(@"C:\Documents").IgnoreFolder("bin"));
     }
+
+    [Fact]
+    public void A_groups_Within_is_used_by_its_rules_unless_a_rule_has_its_own()
+    {
+        var g = new IgnoreGroup { Name = "G", Folders = { "node_modules", "bin", "obj" }, GroupWithin = "Documents" };
+        IgnoreSets.SetWithin(g, "bin", false, "Projects");   // its own Within overrides the group's
+        IgnoreSets.SetWithin(g, "obj", false, " * ");        // * = anywhere, despite the group's
+        Assert.Equal("Documents", IgnoreSets.EffectiveWithin(g, "node_modules", false));
+        Assert.Equal("Projects", IgnoreSets.EffectiveWithin(g, "bin", false));
+        Assert.Equal("*", IgnoreSets.EffectiveWithin(g, "obj", false));
+        var t = new Target { IgnoreGroups = { g } }; // g.Compare is on (new groups are)
+        var pics = IgnoreSets.ForCompare(t).WithRoot(@"C:\me\Pictures");
+        var docs = IgnoreSets.ForCompare(t).WithRoot(@"C:\me\Documents");
+        Assert.True(docs.IgnoreFolder(@"a\node_modules"));
+        Assert.False(pics.IgnoreFolder(@"a\node_modules"));
+        Assert.False(docs.IgnoreFolder(@"a\bin"));             // not within Projects
+        Assert.True(docs.IgnoreFolder(@"Projects\x\bin"));
+        Assert.True(pics.IgnoreFolder(@"Projects\bin"));       // the group's Documents doesn't apply to it
+        Assert.True(pics.IgnoreFolder(@"a\obj"));              // anywhere
+        Assert.True(IgnoreRules.IsAnywhere("Documents; *"));
+        Assert.Equal("*", IgnoreRules.CleanWithin(" * "));
+        // a top-level rule with * counts from the compared folder, like no Within
+        var top = new IgnoreRules(new[] { new IgnoreSpec(@"\Old", false, "*") }).WithRoot(@"C:\x");
+        Assert.True(top.IgnoreFolder("Old"));
+        Assert.False(top.IgnoreFolder(@"a\Old"));
+    }
 }

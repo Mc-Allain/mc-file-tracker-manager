@@ -96,8 +96,10 @@ public sealed class IgnoreGroup
     public bool Compare { get; set; } = true;
     /// <summary>Used in every Find copies search of the target.</summary>
     public bool Find { get; set; }
-    /// <summary>A rule's "Within" folders (key "folder:rule" or "file:rule").</summary>
+    /// <summary>A rule's own "Within" folders (key "folder:rule" or "file:rule"); it overrides <see cref="GroupWithin"/>.</summary>
     public Dictionary<string, string> Within { get; set; } = new();
+    /// <summary>The "Within" for every rule of the group that has none of its own ("" = from the compared folder).</summary>
+    public string GroupWithin { get; set; } = "";
 }
 
 /// <summary>A named set of records that can be compared and backed up together.</summary>

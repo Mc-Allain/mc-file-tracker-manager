@@ -183,6 +183,14 @@ public class IgnoreGroupsUiTests
             Assert.Empty(photos.IgnoreGroupIds);
             Assert.DoesNotContain(t.IgnoreGroups, g => g.Name == "Dev junk");
 
+            // ---- the Within box points out a bad value as you type
+            view.FindControl<TextBox>("IgnoreWithinBox")!.Text = @"C:\Users\Docs";
+            Render();
+            Assert.True(view.FindControl<TextBlock>("IgnoreWithinErr")!.IsVisible);
+            view.FindControl<TextBox>("IgnoreWithinBox")!.Text = "";
+            Render();
+            Assert.False(view.FindControl<TextBlock>("IgnoreWithinErr")!.IsVisible);
+
             // ---- a rule only within Docs: Docs leaves node_modules out, Photos keeps it
             var ignoreBox = view.FindControl<TextBox>("IgnoreBox")!;
             ignoreBox.Text = "node_modules";
@@ -250,6 +258,19 @@ public class IgnoreGroupsUiTests
             Render();
             Assert.Contains(ed.GetVisualDescendants().OfType<Border>(), b => b.Name == "GroupEditErr");
             Assert.Equal(new[] { "*.jpg", "d.txt" }, pics.Files);
+            // the group's own Within: rules without one show it (grey) and use it; a bad Within is pointed out as you type
+            var gw = ed.GetVisualDescendants().OfType<TextBox>().Single(x => x.Name == "GroupWithinAll");
+            gw.Text = @"C:\Docs";
+            Render();
+            Assert.True(ed.GetVisualDescendants().OfType<TextBlock>().Single(x => x.Name == "GroupWithinAllErr").IsVisible);
+            Assert.Equal("", pics.GroupWithin); // not saved while invalid
+            gw.Text = "Photos";
+            Render();
+            Assert.False(ed.GetVisualDescendants().OfType<TextBlock>().Single(x => x.Name == "GroupWithinAllErr").IsVisible);
+            Assert.Equal("Photos", pics.GroupWithin);
+            Assert.Contains(ed.GetVisualDescendants().OfType<TextBlock>(), tb => tb.Text == "Photos (group)");
+            Assert.Equal("Photos", IgnoreSets.EffectiveWithin(pics, "*.jpg", true));
+            Assert.Equal("Docs", IgnoreSets.EffectiveWithin(pics, "node_mods", false)); // its own wins
             if (shots != null) ed.CaptureRenderedFrame()?.Save(Path.Combine(shots, "54-group-edit.png"));
             Click(ed.GetVisualDescendants().OfType<Button>().Single(b => b.Tag as string == "group-rule-cancel"));
             Render();

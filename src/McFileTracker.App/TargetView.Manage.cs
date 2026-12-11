@@ -14,6 +14,8 @@ public partial class TargetView
         LoadPresets();
         VideoLimitBox.Value = (decimal)_t.VideoLimitMb;
         LoadIgnores();
+        LiveWithinCheck(IgnoreWithinBox, IgnoreWithinErr);
+        LiveWithinCheck(IgnoreFileWithinBox, IgnoreFileWithinErr);
     }
 
     // ---------- records ----------
@@ -388,7 +390,7 @@ public partial class TargetView
     {
         var what = file ? "file" : "folder";
         bool wild = rule.IndexOfAny(new[] { '*', '?' }) >= 0;
-        var parents = IgnoreRules.ParseWithin(within);
+        var parents = IgnoreRules.IsAnywhere(within) ? new List<string>() : IgnoreRules.ParseWithin(within);
         var from = parents.Count == 0 ? "the compared folder" : string.Join(" or ", parents);
         if (rule.StartsWith('\\')) return $"only this {what}, right inside {from}";
         if (rule.Contains('\\')) return wild ? $"only paths like this, from {from}" : $"only this {what}, at this path from {from}";
@@ -489,6 +491,7 @@ public partial class TargetView
             cW.IsVisible = false;
             var wbox = new TextBox { Text = _editWithin, Name = "IgnEditWithin", Margin = new Avalonia.Thickness(4, 3), MinHeight = 26, Watermark = "(anywhere)",
                                      VerticalContentAlignment = Avalonia.Layout.VerticalAlignment.Center };
+            ToolTip.SetTip(wbox, WithinTip);
             wbox.Classes.Add("mono");
             _editWithinBox = wbox;
             wbox.KeyDown += (_, e) =>

@@ -23,6 +23,10 @@ public static class IgnoreSets
     public static string WithinOf(IgnoreGroup g, string rule, bool file) =>
         g.Within != null && g.Within.TryGetValue(file ? FileKey(rule) : FolderKey(rule), out var w) ? w : "";
 
+    /// <summary>The Within a group rule uses: its own if it has one, otherwise the group's.</summary>
+    public static string EffectiveWithin(IgnoreGroup g, string rule, bool file) =>
+        WithinOf(g, rule, file) is { Length: > 0 } own ? own : g.GroupWithin ?? "";
+
     public static void SetWithin(IgnoreGroup g, string rule, bool file, string? within)
     {
         g.Within ??= new();
@@ -62,8 +66,8 @@ public static class IgnoreSets
         var groups = t.IgnoreGroups.Where(g => find ? g.Find : g.Compare).Concat(LinkedGroups(t, pair)).Distinct();
         foreach (var g in groups)
         {
-            specs.AddRange(g.Folders.Select(r => new IgnoreSpec(r, false, WithinOf(g, r, false))));
-            specs.AddRange(g.Files.Select(r => new IgnoreSpec(r, true, WithinOf(g, r, true))));
+            specs.AddRange(g.Folders.Select(r => new IgnoreSpec(r, false, EffectiveWithin(g, r, false))));
+            specs.AddRange(g.Files.Select(r => new IgnoreSpec(r, true, EffectiveWithin(g, r, true))));
         }
         return specs.Distinct().ToList();
     }
@@ -90,7 +94,7 @@ public static class IgnoreSets
         t.IgnoreUsage ??= new();
         t.IgnoreGroups ??= new();
         foreach (var r in t.Records) r.IgnoreGroupIds ??= new();
-        foreach (var g in t.IgnoreGroups) g.Within ??= new();
+        foreach (var g in t.IgnoreGroups) { g.Within ??= new(); g.GroupWithin ??= ""; }
         if (t.StarterGroupsAdded) return false;
         if (!t.IgnoreGroups.Any(g => PathUtil.Cmp.Equals(g.Name, "Dev junk"))) t.IgnoreGroups.Add(StarterGroup());
         t.StarterGroupsAdded = true;
