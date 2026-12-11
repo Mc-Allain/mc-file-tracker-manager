@@ -158,8 +158,12 @@ public partial class TargetView
         var count = Ui.Text("", "muted", "small");
         count.Name = "IgnPickCount";
         Action<string>? countChanged = null;
-        void ShowCount() => countChanged?.Invoke(count.Text = $"{shown.Count(i => i.IsChecked):N0} of {Ui.N(shown.Count, files ? "file" : "folder", files ? "files" : "folders")} ticked"
-            + (shown.Count < all.Count ? $" ({all.Count - shown.Count:N0} folded into a folder above them)" : ""));
+        void ShowCount()
+        {
+            count.Text = $"{shown.Count(i => i.IsChecked):N0} of {Ui.N(shown.Count, files ? "file" : "folder", files ? "files" : "folders")} ticked"
+            + (shown.Count < all.Count ? $" ({all.Count - shown.Count:N0} folded into a folder above them)" : "");
+            countChanged?.Invoke(count.Text);
+        }
         var tickAll = Ui.Button("Tick all", "ghost small", (_, _) => { foreach (var it in shown) it.IsChecked = true; });
         var untickAll = Ui.Button("Untick all", "ghost small", (_, _) => { foreach (var it in shown) it.IsChecked = false; });
         tickAll.Name = "IgnTickAll";
@@ -251,7 +255,13 @@ public partial class TargetView
                 Content = files ? "This file only (its path from the compared folder)" : "This path only (from the compared folder)" };
             byName = new RadioButton { GroupName = "ignmatch", Name = "IgnByName",
                 Content = files ? "This name everywhere (every file with that name)" : "This name everywhere (every folder with that name)" };
-            d.Body.Children.Add(new StackPanel { Spacing = 4, Children = { byPath, byName } });
+            var caution = Ui.Text(files ? "Every file with the same name, anywhere, is left out, not just the ones listed."
+                : "Every folder with the same name, anywhere, is left out, not just the ones listed (the name of the folder each row shows).", "muted", "small");
+            caution.Name = "IgnByNameNote";
+            caution.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
+            caution.IsVisible = false;
+            byName.IsCheckedChanged += (_, _) => caution.IsVisible = byName.IsChecked == true;
+            d.Body.Children.Add(new StackPanel { Spacing = 4, Children = { byPath, byName, caution } });
         }
 
         d.Body.Children.Add(Ui.Text("Where it goes", "h"));
@@ -791,7 +801,7 @@ public partial class TargetView
             return;
         }
         var picked = await AskIgnore(sideA ? "Ignore in A" : "Ignore in B", "Left out of the search on the side chosen below. Nothing is deleted.",
-            items, matchChoice: false, files: false, side: sideA ? "A" : "B", FindTempText, FindPermText, "Find copies", NarrowNote,
+            items, matchChoice: true, files: false, side: sideA ? "A" : "B", FindTempText, FindPermText, "Find copies", NarrowNote,
             rebuild: (side, follow) => FindFolderItems(rows, side, follow));
         if (picked == null || picked.Picks.Count == 0) return;
         await FindAddIgnores(picked, files: false);

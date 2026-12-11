@@ -162,6 +162,18 @@ public class IgnoreUpUiTests
             Assert.Contains(@"\Old", ign.A);
             Assert.Contains(@"\Old", ign.B);
             Assert.Contains(@"Photos\2025\Jan", ign.B);
+            // ---- this name everywhere: the rule is the name of the folder the row shows (after ↑ too)
+            await Until(() => !view.IsBusy && view.FindView.Any(r => r.PathText == @"Photos\2024\c.jpg"), "searched again");
+            d = await Open(@"Photos\2024\c.jpg");
+            Assert.True(d.GetVisualDescendants().OfType<RadioButton>().Single(r => r.Name == "IgnByPath").IsChecked);
+            d.GetVisualDescendants().OfType<RadioButton>().Single(r => r.Name == "IgnByName").IsChecked = true;
+            Render();
+            Assert.True(d.GetVisualDescendants().OfType<TextBlock>().Single(x => x.Name == "IgnByNameNote").IsVisible);
+            Click(d.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "Ignore"));
+            await Until(() => DialogWindow.Open.Count == 0, "ignored by name");
+            Assert.Contains("2024", view.FindIgnores(null).A);
+            Assert.DoesNotContain(view.FindView, r => r.PathText.StartsWith(@"Photos\2024"));
+
             win.Close();
         }
         finally
