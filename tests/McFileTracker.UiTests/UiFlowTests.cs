@@ -304,6 +304,8 @@ public class UiFlowTests
             cmpGrid.ContextMenu!.Items.OfType<MenuItem>().First(m => m.Header as string == "Add to ignored folders…").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             var ign = await Dialog("Add to ignored folders");
             Assert.True(ign.GetVisualDescendants().OfType<RadioButton>().First(r => r.Name == "IgnByPath").IsChecked);
+            Assert.True(ign.GetVisualDescendants().OfType<RadioButton>().First(r => r.Name == "IgnTemporary").IsChecked); // temporary by default
+            ign.GetVisualDescendants().OfType<RadioButton>().First(r => r.Name == "IgnPermanent").IsChecked = true;
             Shot(ign, "10b-ignore-dialog");
             Click(DialogButton(ign, "Ignore"));
             await Until(() => t.IgnoredFolders.Contains(@"\Old"), "ignored Old");
@@ -322,6 +324,7 @@ public class UiFlowTests
             var ignF = await Dialog("Add to ignored files");
             Assert.Empty(ignF.GetVisualDescendants().OfType<ComboBox>()); // no folder levels for a file
             Assert.True(ignF.GetVisualDescendants().OfType<RadioButton>().First(r => r.Name == "IgnByPath").IsChecked);
+            ignF.GetVisualDescendants().OfType<RadioButton>().First(r => r.Name == "IgnPermanent").IsChecked = true;
             Shot(ignF, "10c-ignore-file-dialog");
             Click(DialogButton(ignF, "Ignore"));
             await Until(() => t.IgnoredFiles.Contains(@"\new.txt"), "ignored new.txt");
@@ -370,7 +373,7 @@ public class UiFlowTests
             Click(TableBtn("ignore-save"));
             Pump();
             Assert.Equal(new[] { @"Docs\report2.txt" }, t.IgnoredFiles);
-            Assert.Empty(Find<Border>(view, "IgnoreTable").GetVisualDescendants().OfType<TextBox>());
+            Assert.DoesNotContain(Find<Border>(view, "IgnoreTable").GetVisualDescendants().OfType<TextBox>(), x => x.Name is "IgnEditBox" or "IgnEditWithin");
             Assert.Contains(Find<Border>(view, "IgnoreTable").GetVisualDescendants().OfType<TextBlock>(), tb => tb.Text == @"Docs\report2.txt");
             // cancel leaves it as it was
             Click(TableBtn("ignore-edit:node_modules"));
@@ -579,8 +582,7 @@ public class UiFlowTests
             var ib = await Dialog("Ignore in B");
             Click(DialogButton(ib, "Ignore"));
             await Until(() => view.FindIgnores(null).B.SequenceEqual(new[] { @"\Docs" }), "ignore in B list");
-            Assert.Contains(view.FindView, r => r.PathText == @"Docs\report.txt"); // B: rows stay until searching again
-            Click(Find<Button>(view, "FindBtn"));
+            // B: searched again by itself (those copies no longer count)
             await Until(() => !view.IsBusy && view.FindView.Any(r => r.PathText == @"Docs\report.txt" && r.Item.Status == FindStatus.NotFound), "find with B ignore");
             Shot(win, "12c1-find-ignore-summary");
             await FindIgnoreRemove(@"find-ign-remove:A:Folder:Photos\2025");
@@ -831,6 +833,8 @@ public class UiFlowTests
             Assert.Contains(igd.GetVisualDescendants().OfType<TextBlock>(), tb => tb.Text == "Nothing ignored yet. Add a folder or file below.");
             igd.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "IgnPair").SelectedIndex =
                 t.Records.Where(r => t.Presets[0].RecordIds.Contains(r.Id)).ToList().FindIndex(r => r.Name == "Photos");
+            Assert.True(igd.GetVisualDescendants().OfType<RadioButton>().Single(r => r.Name == "IgnSideBoth").IsChecked); // Both by default
+            igd.GetVisualDescendants().OfType<RadioButton>().Single(r => r.Name == "IgnSideA").IsChecked = true;
             igd.GetVisualDescendants().OfType<TextBox>().Single(x => x.Name == "IgnName").Text = "2025";
             Click(igd.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "IgnAdd"));
             Pump();

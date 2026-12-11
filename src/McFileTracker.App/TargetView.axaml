@@ -579,7 +579,7 @@
                   <Button Grid.Column="3" Classes="ghost" Content="Browse…" Click="BrowseIgnoreClick" ToolTip.Tip="Pick a folder; its name is added"/>
                 </Grid>
                 <TextBlock x:Name="IgnoreWithinErr" Classes="small" Foreground="{DynamicResource Danger}" IsVisible="False"/>
-                <TextBlock Classes="muted small" TextWrapping="Wrap" Text="Within: folder names, separated by ; e.g. Documents; Videos. The compared folder or folders inside it, not above it (a path like Medal\Screenshots may start above it). * = anywhere."/>
+                <TextBlock Classes="muted small" TextWrapping="Wrap" Text="Within: folder names, separated by ; e.g. Documents; Videos. The compared folder or folders inside it, not above it (a path like Medal\Screenshots may start above it). * = anywhere. Find side (in the table): the side Find copies (Custom) leaves it out of; folder pairs choose their own."/>
                 <Border x:Name="IgnoreErr" Classes="errbox" IsVisible="False"><TextBlock x:Name="IgnoreErrText"/></Border>
                 <TextBlock Classes="h" Text="Files" Margin="0,10,0,0"/>
                 <TextBlock Classes="muted" TextWrapping="Wrap"

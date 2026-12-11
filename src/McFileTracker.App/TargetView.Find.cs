@@ -78,6 +78,8 @@ public partial class TargetView
 {
     List<FindRow> _findRows = new();
     bool _findGrouped;
+    /// <summary>The searched lists' keys and their folder pairs (null = Custom), for updating the results.</summary>
+    readonly Dictionary<string, string?> _findKeyRecord = new();
     readonly PairFilter _findPairs = new();
     readonly HashSet<string> _findCollapsed = new();
     bool FindPairShown(FindRow r) => !_findGrouped || _findPairs.Has(r.PairName);
@@ -259,7 +261,13 @@ public partial class TargetView
         summary = string.Join("  ·  ", new[] { fromSettings, summary }.Where(x => x.Length > 0));
         if (summary.Length == 0) summary = pairs.Count > 1 ? "Nothing ignored for this pair group's folder pairs." : "Nothing ignored.";
         var row = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 10 };
-        var btn = Ui.Button($"Ignored folders and files… ({n})", "ghost", async (_, _) => { await IgnoreDialog(IgnorePairsFor(FindSource)); ShowIgnoreBoxes(FindSource); });
+        var btn = Ui.Button($"Ignored folders and files… ({n})", "ghost", async (_, _) =>
+        {
+            var pairs = IgnorePairsFor(FindSource);
+            var change = await IgnoreDialog(pairs);
+            ShowIgnoreBoxes(FindSource);
+            await AfterFindIgnoreChange(change, pairs.Select(p => p.Key));
+        });
         btn.Name = "FindIgnoreDialogBtn";
         ToolTip.SetTip(btn, "Folders and files left out of Path A or Path B in this search, until the app closes");
         row.Children.Add(btn);
@@ -304,8 +312,15 @@ public partial class TargetView
 
     /// <summary>The ignore lists for this search: a table of every rule (with ✕), and a form to add one: the folder
     /// pair (pair groups only), A or B, folder or file, then a typed name/path or Browse….</summary>
-    async Task IgnoreDialog(List<IgnorePair> pairs)
+    /// <summary>What an ignore dialog changed: additions to Path A / Path B, and removals.</summary>
+    public sealed record IgnoreChange(bool AddedA, bool AddedB, bool Removed)
     {
+        public bool Any => AddedA || AddedB || Removed;
+    }
+
+    async Task<IgnoreChange> IgnoreDialog(List<IgnorePair> pairs)
+    {
+        bool addedA = false, addedB = false, removed = false;
         bool many = pairs.Count > 1;
         var d = new DialogWindow("Ignored folders and files for Find copies", 760);
         if (FindSettingsSummary(pairs) is { Length: > 0 } fromSettings)
@@ -372,18 +387,26 @@ public partial class TargetView
             rows.Children.Add(Row(null, "Folder pair", "Side", "Type", "Rule", null));
             int i = 0;
             foreach (var p in pairs)
-                foreach (var (isA, files) in new[] { (true, false), (true, true), (false, false), (false, true) })
-                    foreach (var item in IgnoreList(p.Key, isA, files))
+                foreach (var files in new[] { false, true })
+                {
+                    var listA = IgnoreList(p.Key, true, files);
+                    var listB = IgnoreList(p.Key, false, files);
+                    foreach (var item in listA.Concat(listB.Where(b => !listA.Contains(b, PathUtil.Cmp))))
                     {
-                        var (k, a, f, it) = (p.Key, isA, files, item);
-                        rows.Children.Add(Row(i++, p.Name, a ? "A (PC)" : "B (target)", f ? "File" : "Folder", it, () =>
+                        bool inA = listA.Contains(item, PathUtil.Cmp), inB = listB.Contains(item, PathUtil.Cmp);
+                        var (k, f, it) = (p.Key, files, item);
+                        rows.Children.Add(Row(i++, p.Name, inA && inB ? "A + B" : inA ? "A (PC)" : "B (target)", f ? "File" : "Folder", it, () =>
                         {
-                            var cur = IgnoreList(k, a, f);
-                            cur.RemoveAll(x => PathUtil.Cmp.Equals(x, it));
-                            SetIgnoreList(k, a, cur, f);
+                            foreach (var side in new[] { true, false })
+                            {
+                                var cur = IgnoreList(k, side, f);
+                                if (cur.RemoveAll(x => PathUtil.Cmp.Equals(x, it)) > 0) SetIgnoreList(k, side, cur, f);
+                            }
+                            removed = true;
                             Rebuild();
                         }));
                     }
+                }
             foreach (var p in pairs)
                 foreach (var r in FindRefsFor(p.Key).ToList())
                 {
@@ -391,6 +414,7 @@ public partial class TargetView
                     rows.Children.Add(Row(i++, p.Name, r.A && r.B ? "A + B" : r.A ? "A (PC)" : "B (target)", r.Group ? "Group" : "Rule", RefLabel(r), () =>
                     {
                         FindRefsFor(k).Remove(rr);
+                        removed = true;
                         Rebuild();
                         refreshPicker();
                     }));
@@ -411,13 +435,14 @@ public partial class TargetView
         var form = new StackPanel { Spacing = 8 };
         form.Children.Add(Ui.Text("+ Add ignored folder or file", "h"));
         var pairBox = new ComboBox { ItemsSource = pairs.Select(p => p.Name).ToList(), SelectedIndex = 0, MinWidth = 220, Name = "IgnPair", IsVisible = many };
-        var sideA = new RadioButton { GroupName = "ignside", Content = "A (PC side)", IsChecked = true, Name = "IgnSideA" };
+        var sideBoth = new RadioButton { GroupName = "ignside", Content = "Both", IsChecked = true, Name = "IgnSideBoth" };
+        var sideA = new RadioButton { GroupName = "ignside", Content = "A (PC side)", Name = "IgnSideA" };
         var sideB = new RadioButton { GroupName = "ignside", Content = "B (target side)", Name = "IgnSideB" };
         var kindFolder = new RadioButton { GroupName = "ignkind", Content = "Folder", IsChecked = true, Name = "IgnKindFolder" };
         var kindFile = new RadioButton { GroupName = "ignkind", Content = "File", Name = "IgnKindFile" };
         var sep = Ui.Text("|", "muted");
         sep.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center;
-        form.Children.Add(new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 12, Children = { pairBox, sideA, sideB, sep, kindFolder, kindFile } });
+        form.Children.Add(new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 12, Children = { pairBox, sideBoth, sideA, sideB, sep, kindFolder, kindFile } });
         var nameBox = new TextBox { Watermark = "Name or path, e.g. Temp, Projects\\old, *.tmp or \\notes.txt", Name = "IgnName" };
         nameBox.Classes.Add("mono");
         var err = Ui.Err("");
@@ -426,7 +451,7 @@ public partial class TargetView
         var browse = Ui.Button("Browse…", "ghost", async (_, _) =>
         {
             var p = Pair();
-            bool isA = sideA.IsChecked == true;
+            bool isA = sideB.IsChecked != true; // Both browses Path A
             var baseDir = isA ? p.BaseA : p.BaseB;
             var where = isA ? "Path A" : "Path B";
             var rel = kindFile.IsChecked == true
@@ -445,11 +470,15 @@ public partial class TargetView
             }
             err.IsVisible = false;
             var key = Pair().Key;
-            bool isA = sideA.IsChecked == true;
             bool files = kindFile.IsChecked == true;
-            var cur = IgnoreList(key, isA, files);
-            foreach (var p in parsed) if (!cur.Contains(p, PathUtil.Cmp)) cur.Add(p);
-            SetIgnoreList(key, isA, cur, files);
+            foreach (var side in new[] { true, false })
+            {
+                if (side ? sideB.IsChecked == true : sideA.IsChecked == true) continue; // A only / B only
+                var cur = IgnoreList(key, side, files);
+                foreach (var p in parsed) if (!cur.Contains(p, PathUtil.Cmp)) cur.Add(p);
+                SetIgnoreList(key, side, cur, files);
+                if (side) addedA = true; else addedB = true;
+            }
             nameBox.Text = "";
             Rebuild();
         }
@@ -481,6 +510,8 @@ public partial class TargetView
         {
             var refs = FindRefsFor(Pair().Key);
             foreach (var (group, key) in chosen) refs.Add(new SessionRef { Group = group, Key = key, A = a, B = b });
+            addedA |= a;
+            addedB |= b;
             Rebuild();
         }, sides: true);
         refreshPicker = pickerRefresh;
@@ -488,6 +519,7 @@ public partial class TargetView
         d.Body.Children.Add(pickerView);
         d.AddButton("Close", "accent", () => d.Close(), isCancel: true);
         await d.ShowDialog(Win);
+        return new IgnoreChange(addedA, addedB, removed);
     }
 
     /// <summary>Picks a folder inside <paramref name="baseDir"/> and returns its path relative to it.</summary>
@@ -557,13 +589,43 @@ public partial class TargetView
 
     async void FindClick(object? s, RoutedEventArgs? e) => await RunFind();
 
+    /// <summary>One side's rules for a search: the Settings rules and groups for Find copies (each on its Find side), the
+    /// typed session lists and the session's Settings references.</summary>
+    IgnoreRules FindRules(string key, string? recordId, bool a)
+    {
+        var pair = _t.Records.FirstOrDefault(r => r.Id == recordId);
+        var (folders, files) = (a ? GetIgnores(key).A : GetIgnores(key).B, a ? GetFileIgnores(key).A : GetFileIgnores(key).B);
+        return new(IgnoreSets.CollectFind(_t, pair, a)
+            .Concat((ParseIgnores(folders, out _) ?? new()).Select(r => new IgnoreSpec(r, false)))
+            .Concat((ParseIgnores(files, out _) ?? new()).Select(r => new IgnoreSpec(r, true)))
+            .Concat(FindRefsFor(key).Where(r => a ? r.A : r.B).SelectMany(RefSpecs)));
+    }
+
+    /// <summary>After the ignore lists of the shown results changed: rules added to Path A only take the rows out at once;
+    /// anything else (Path B, or removed) searches again, keeping the ticks.</summary>
+    async Task AfterFindIgnoreChange(IgnoreChange c, IEnumerable<string> keys)
+    {
+        if (!c.Any || _findRows.Count == 0 || !keys.Any(_findKeyRecord.ContainsKey)) return;
+        if (c.Removed || c.AddedB) { await RunFind(keep: true); return; }
+        int before = _findRows.Count;
+        var rules = new Dictionary<string, IgnoreRules>();
+        _findRows = _findRows.Where(r =>
+        {
+            if (!rules.TryGetValue(r.IgnoreKey, out var rr))
+                rules[r.IgnoreKey] = rr = FindRules(r.IgnoreKey, _findKeyRecord.GetValueOrDefault(r.IgnoreKey), true).WithRoot(r.ARoot);
+            return !rr.IsUnderIgnored(r.Item.Query.RelPath, false);
+        }).ToList();
+        RebuildFind();
+        if (before > _findRows.Count) Win.ShowToast($"{Ui.N(before - _findRows.Count, "file", "files")} left out of the results");
+    }
+
     static string Counts(IEnumerable<FindItem> items)
     {
         var l = items.ToList();
         return $"{l.Count(f => f.Status == FindStatus.NotFound):N0} not found · {l.Count(f => f.Status == FindStatus.Similar):N0} similar · {l.Count(f => f.Status is FindStatus.FoundElsewhere or FindStatus.FoundRenamed):N0} found elsewhere · {l.Count(f => f.Status == FindStatus.SamePlace):N0} same place";
     }
 
-    async Task RunFind()
+    async Task RunFind(bool keep = false)
     {
         if (_busy) return;
         if (!Connected || _root == null) { await Dialogs.Message(Win, "Not connected", "Connect the target first."); return; }
@@ -605,15 +667,9 @@ public partial class TargetView
             {
                 var a = PathUtil.Normalize(j.A);
                 var b = j.BRel.Length == 0 ? root : Path.Combine(root, j.BRel);
-                // the rules ticked for Find copies, the groups linked to the folder pair, and this session's own lists
-                var pair = _t.Records.FirstOrDefault(r => r.Id == j.RecordId);
-                var refs = FindRefsFor(j.Key);
-                IgnoreRules SideRules(string folders, string files, bool a) => new(IgnoreSets.Collect(_t, pair, find: true)
-                    .Concat((ParseIgnores(folders, out _) ?? new()).Select(r => new IgnoreSpec(r, false)))
-                    .Concat((ParseIgnores(files, out _) ?? new()).Select(r => new IgnoreSpec(r, true)))
-                    .Concat(refs.Where(r => a ? r.A : r.B).SelectMany(RefSpecs)));
-                var rulesA = SideRules(j.IgnA, j.FileA, true);
-                var rulesB = SideRules(j.IgnB, j.FileB, false);
+                // the rules for Find copies from Settings, the groups linked to the folder pair, and this session's own lists
+                var rulesA = FindRules(j.Key, j.RecordId, true);
+                var rulesB = FindRules(j.Key, j.RecordId, false);
                 var found = await Task.Run(() =>
                 {
                     SetProgressText($"Scanning {a}…");
@@ -629,6 +685,9 @@ public partial class TargetView
         catch (Exception ex) { EndWork(); await Dialogs.Message(Win, "Search failed", ex.Message, error: true); return; }
         var took = EndWork();
 
+        var ticked = keep ? _findRows.Where(r => r.IsChecked).Select(r => (r.IgnoreKey, r.Item.Query.RelPath.ToLowerInvariant())).ToHashSet() : new();
+        _findKeyRecord.Clear();
+        foreach (var j in jobs) _findKeyRecord[j.Key] = j.RecordId;
         _findGrouped = o.Kind == "preset";
         _findPairs.Shown.Clear();
         _findCollapsed.Clear();
@@ -640,8 +699,11 @@ public partial class TargetView
             return r.Found.Select(f => new FindRow { Item = f, BRoot = r.B, PairName = r.Job.Name, Group = header, IgnoreKey = r.Job.Key,
                 ARoot = PathUtil.Normalize(r.Job.A), BRel = r.Job.BRel, Changed = QueueFindTotals });
         }).ToList();
+        foreach (var r in _findRows)
+            if (r.CanTick && ticked.Contains((r.IgnoreKey, r.Item.Query.RelPath.ToLowerInvariant()))) r.IsChecked = true;
         BuildPairChips(FindPairChips, _findGrouped ? results.Select(r => (r.Job.Name, r.Found.Count)).ToList() : new List<(string, int)>(), _findPairs, RebuildFind, "FindPair");
         RebuildFind();
+        if (keep) { Win.ShowToast("Searched again with the changed ignore lists"); return; }
         var all = results.SelectMany(r => r.Found).ToList();
         var summary = Counts(all);
         var title = o.Kind == "custom" ? $"Find copies · {jobs[0].A} in {(jobs[0].BRel.Length == 0 ? root : Path.Combine(root, jobs[0].BRel))}" : $"Find copies · {o.Display}";

@@ -92,13 +92,17 @@ public class IgnoreGroupsUiTests
             Click(view.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "Edit" && b.IsEffectivelyVisible));
             var pd = await WaitDialog("Edit folder pair");
             pd.GetVisualDescendants().OfType<CheckBox>().Single(c => c.Tag as string == "pair-compare:group:Dev junk").IsChecked = true;
-            pd.GetVisualDescendants().OfType<CheckBox>().Single(c => c.Tag as string == "pair-find:group:Dev junk").IsChecked = true;
+            var pSide = pd.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "PairSide:group:Dev junk");
+            Assert.Equal("—", pSide.SelectedItem);
+            pSide.SelectedIndex = 3; // A + B: ticks this pair's Find copies
+            Assert.True(pd.GetVisualDescendants().OfType<CheckBox>().Single(c => c.Tag as string == "pair-find:group:Dev junk").IsChecked);
             if (shots != null) { Render(); pd.CaptureRenderedFrame()?.Save(Path.Combine(shots, "55-pair-ignores.png")); }
             Click(DialogButton(pd, "Save"));
             Click(DialogButton(await WaitDialog("Same drive"), "Save anyway"));
             await Until(() => DialogWindow.Open.Count == 0, "pair saved");
             var pl = Assert.Single(photos.IgnoreLinks);
-            Assert.True(pl.Group && pl.Key == devJunk.Id && pl.Compare && pl.Find);
+            Assert.True(pl.Group && pl.Key == devJunk.Id && pl.Compare && pl.Find && pl.FindSide == "AB");
+            Assert.False(devJunk.Find); // Settings' Find copies (Custom) isn't touched
             Assert.Contains("ignores: Dev junk", ((List<RecordRow>)recList.ItemsSource!).First(r => r.Name == "Photos").Line);
 
             // ---- Compare the pair group: node_modules is left out for Photos only

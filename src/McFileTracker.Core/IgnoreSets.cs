@@ -14,11 +14,14 @@ public static class IgnoreSets
     public static PairIgnoreLink? LinkOf(Record pair, bool group, string key) =>
         pair.IgnoreLinks.FirstOrDefault(l => l.Group == group && l.Key == key);
 
-    /// <summary>Sets a pair's ticks for a rule or group; with both off the link goes.</summary>
-    public static void SetLink(Record pair, bool group, string key, bool compare, bool find)
+    /// <summary>Sets a pair's ticks for a rule or group (and its own Find side); with both off the link goes. Turning
+    /// Find copies on without a side gives A.</summary>
+    public static void SetLink(Record pair, bool group, string key, bool compare, bool find, string? findSide = null)
     {
+        var old = LinkOf(pair, group, key);
         pair.IgnoreLinks.RemoveAll(l => l.Group == group && l.Key == key);
-        if (compare || find) pair.IgnoreLinks.Add(new PairIgnoreLink { Group = group, Key = key, Compare = compare, Find = find });
+        var side = CleanSide(findSide ?? (old?.Find == true ? old.FindSide : "A"));
+        if (compare || find) pair.IgnoreLinks.Add(new PairIgnoreLink { Group = group, Key = key, Compare = compare, Find = find, FindSide = side });
     }
 
     /// <summary>The folder pairs that use a rule or group (either tick).</summary>
@@ -33,14 +36,24 @@ public static class IgnoreSets
     public static IgnoreUse UseOf(Target t, string rule, bool file) =>
         t.IgnoreUsage.TryGetValue(file ? FileKey(rule) : FolderKey(rule), out var u) ? u : new IgnoreUse();
 
-    public static void SetUse(Target t, string rule, bool file, bool? compare = null, bool? find = null, string? within = null)
+    public static void SetUse(Target t, string rule, bool file, bool? compare = null, bool? find = null, string? within = null, string? findSide = null)
     {
         var key = file ? FileKey(rule) : FolderKey(rule);
         var u = UseOf(t, rule, file);
-        var copy = new IgnoreUse { Compare = compare ?? u.Compare, Find = find ?? u.Find, Within = within != null ? IgnoreRules.CleanWithin(within) : u.Within };
-        if (copy.Compare && !copy.Find && copy.Within.Length == 0) t.IgnoreUsage.Remove(key); // the default needs no entry
+        var copy = new IgnoreUse
+        {
+            Compare = compare ?? u.Compare, Find = find ?? u.Find,
+            Within = within != null ? IgnoreRules.CleanWithin(within) : u.Within,
+            FindSide = findSide != null ? CleanSide(findSide) : CleanSide(u.FindSide),
+        };
+        if (copy.Compare && !copy.Find && copy.Within.Length == 0 && copy.FindSide == "A") t.IgnoreUsage.Remove(key); // the default needs no entry
         else t.IgnoreUsage[key] = copy;
     }
+
+    /// <summary>"A", "B" or "AB" (anything else = "A").</summary>
+    public static string CleanSide(string? side) => side?.ToUpperInvariant() switch { "B" => "B", "AB" or "BA" or "A+B" or "A + B" or "BOTH" => "AB", _ => "A" };
+    public static string SideText(string side) => CleanSide(side) switch { "B" => "B", "AB" => "A + B", _ => "A" };
+    public static bool OnSide(string side, bool sideA) => CleanSide(side) is var s && (s == "AB" || s == (sideA ? "A" : "B"));
 
     public static string WithinOf(IgnoreGroup g, string rule, bool file) =>
         g.Within != null && g.Within.TryGetValue(file ? FileKey(rule) : FolderKey(rule), out var w) ? w : "";
@@ -110,6 +123,28 @@ public static class IgnoreSets
         return (rules, groups);
     }
 
+    /// <summary>The Find side of a rule or group where it's used: Custom's in Settings, or the folder pair's own.</summary>
+    public static string FindSideOf(Target t, Record? pair, bool group, string key)
+    {
+        if (pair != null) return CleanSide(LinkOf(pair, group, key)?.FindSide);
+        if (group) return CleanSide(t.IgnoreGroups.FirstOrDefault(g => g.Id == key)?.FindSide);
+        return CleanSide(t.IgnoreUsage.TryGetValue(key, out var u) ? u.FindSide : "A");
+    }
+
+    /// <summary>The rules for one side of a Find copies search (each rule and group on its Find side there).</summary>
+    public static List<IgnoreSpec> CollectFind(Target t, Record? pair, bool sideA)
+    {
+        var (rules, groups) = Used(t, pair, find: true);
+        var specs = rules.Where(x => OnSide(FindSideOf(t, pair, false, RuleKey(x.Rule, x.File)), sideA))
+            .Select(x => new IgnoreSpec(x.Rule, x.File, UseOf(t, x.Rule, x.File).Within)).ToList();
+        foreach (var g in groups.Where(g => OnSide(FindSideOf(t, pair, true, g.Id), sideA)))
+        {
+            specs.AddRange(g.Folders.Select(r => new IgnoreSpec(r, false, EffectiveWithin(g, r, false))));
+            specs.AddRange(g.Files.Select(r => new IgnoreSpec(r, true, EffectiveWithin(g, r, true))));
+        }
+        return specs.Distinct().ToList();
+    }
+
     /// <summary>Names of the groups that apply for this use, for summaries.</summary>
     public static List<string> GroupNames(Target t, Record? pair, bool find) => Used(t, pair, find).Groups.Select(g => g.Name).ToList();
 
@@ -139,11 +174,12 @@ public static class IgnoreSets
     {
         t.IgnoreUsage ??= new();
         t.IgnoreGroups ??= new();
-        foreach (var g in t.IgnoreGroups) { g.Within ??= new(); g.GroupWithin ??= ""; }
+        foreach (var g in t.IgnoreGroups) { g.Within ??= new(); g.GroupWithin ??= ""; g.FindSide = CleanSide(g.FindSide); }
         foreach (var r in t.Records)
         {
             r.IgnoreLinks ??= new();
             r.IgnoreGroupIds ??= new();
+            foreach (var l in r.IgnoreLinks) l.FindSide = CleanSide(l.FindSide);
             foreach (var id in r.IgnoreGroupIds)
                 if (LinkOf(r, true, id) == null) r.IgnoreLinks.Add(new PairIgnoreLink { Group = true, Key = id, Compare = true, Find = true });
             r.IgnoreGroupIds.Clear();

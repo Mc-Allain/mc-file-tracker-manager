@@ -114,6 +114,26 @@ public class SessionIgnoresUiTests
             Assert.DoesNotContain(view.FindView, r => r.PathText.StartsWith("node_modules"));
             Assert.Contains(view.FindView, r => r.PathText == "d.txt"); // Settings' Find tick is for Custom only
 
+            // right-click › Ignore this file in A…, saved in Settings for both sides: linked to Docs for Find copies only
+            var fGrid = view.FindControl<DataGrid>("FindGrid")!;
+            fGrid.SelectedItem = view.FindView.First(r => r.PathText == "keep.md");
+            fGrid.ContextMenu!.Items.OfType<MenuItem>().First(m => m.Header as string == "Ignore this file in A…").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            var pf = await WaitDialog("Ignore files in A");
+            Assert.True(pf.GetVisualDescendants().OfType<RadioButton>().Single(r => r.Name == "IgnTemporary").IsChecked);
+            Assert.True(pf.GetVisualDescendants().OfType<RadioButton>().Single(r => r.Name == "IgnPickA").IsChecked); // the item's side
+            pf.GetVisualDescendants().OfType<RadioButton>().Single(r => r.Name == "IgnPermanent").IsChecked = true;
+            pf.GetVisualDescendants().OfType<RadioButton>().Single(r => r.Name == "IgnPickBoth").IsChecked = true;
+            await Task.Delay(100); Render(); Render();
+            if (shots != null) pf.CaptureRenderedFrame()?.Save(Path.Combine(shots, "62-find-right-click-permanent.png"));
+            Click(DialogButton(pf, "Ignore"));
+            await Until(() => DialogWindow.Open.Count == 0, "closed");
+            Assert.Contains(@"\keep.md", t.IgnoredFiles);
+            Assert.True(IgnoreSets.UseOf(t, @"\keep.md", true) is { Compare: false, Find: false }); // Settings' Custom: untouched
+            Assert.True(IgnoreSets.LinkOf(docs, false, IgnoreSets.FileKey(@"\keep.md")) is { Compare: false, Find: true, FindSide: "AB" }); // the pair's own side
+            // Path B changed too, so it searched again by itself
+            await Until(() => !view.IsBusy && !view.FindView.Any(r => r.PathText == "keep.md"), "searched again");
+            Assert.Contains(view.FindView, r => r.PathText == "d.txt");
+
             // ---- Find copies, Custom: only what's ticked Find copies (Custom) in Settings is greyed
             fsb.SelectedItem = Opt(fsb, "Custom (Path A / Path B below)");
             Render();
@@ -164,20 +184,64 @@ public class SessionIgnoresUiTests
             Assert.Contains("This session: *.md, node_modules", cmpSummary);
             Assert.Equal("Ignored folders and files… (2)", CmpIgnBtn().Content);
 
-            // removing one asks for a new comparison (files come back)
+            // removing one compares again by itself (files come back), keeping the ticks
+            Leaves().First(r => r.Item.RelPath == "d.txt").IsChecked = true;
             Click(CmpIgnBtn());
             cd = await WaitDialog("Ignored folders and files for Compare");
             Click(cd.GetVisualDescendants().OfType<Button>().Single(b => b.Tag as string == "cmp-ign-remove:File:*.md"));
             Click(DialogButton(cd, "Close"));
             await Until(() => DialogWindow.Open.Count == 0, "closed");
-            Assert.Empty((IEnumerable<ResultRow>)view.FindControl<DataGrid>("ResultsGrid")!.ItemsSource!);
-            Click(view.FindControl<Button>("CompareBtn")!);
-            await Until(() => !view.IsBusy && view.FindControl<DataGrid>("ResultsGrid")!.ItemsSource is IEnumerable<ResultRow> rr && rr.Any(), "compare again");
-            Assert.Contains(Leaves(), r => r.Item.RelPath == "keep.md");
+            await Until(() => !view.IsBusy && Leaves().Any(r => r.Item.RelPath == "keep.md"), "compared again by itself");
+            Assert.True(Leaves().First(r => r.Item.RelPath == "d.txt").IsChecked);
+
+            // right-click › Add file to ignored files…, temporary (the default): this source's session list only
+            var cGrid = view.FindControl<DataGrid>("ResultsGrid")!;
+            cGrid.SelectedItem = ((IEnumerable<ResultRow>)cGrid.ItemsSource!).First(r => r.Item.RelPath == "keep.md");
+            cGrid.ContextMenu!.Items.OfType<MenuItem>().First(m => m.Header as string == "Add file to ignored files…").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            var rc = await WaitDialog("Add to ignored files");
+            Assert.True(rc.GetVisualDescendants().OfType<RadioButton>().Single(r => r.Name == "IgnTemporary").IsChecked);
+            Assert.DoesNotContain(rc.GetVisualDescendants().OfType<RadioButton>(), r => r.Name == "IgnPickBoth"); // no sides in Compare
+            if (shots != null) rc.CaptureRenderedFrame()?.Save(Path.Combine(shots, "63-compare-right-click.png"));
+            Click(DialogButton(rc, "Ignore"));
+            await Until(() => DialogWindow.Open.Count == 0, "closed");
+            Render();
+            Assert.DoesNotContain(Leaves(), r => r.Item.RelPath == "keep.md");
+            Assert.Equal("Ignored folders and files… (2)", CmpIgnBtn().Content);
+            Assert.Equal(new[] { "d.txt", @"\keep.md" }, t.IgnoredFiles); // \keep.md came from Find copies; nothing new in Settings
             // Photos (another source) has its own, empty list
             csb.SelectedItem = ((List<SourceOption>)csb.ItemsSource!).First(o => o.Kind == "record" && o.Id == photos.Id);
             Render();
             Assert.Equal("Ignored folders and files… (0)", CmpIgnBtn().Content);
+
+            // ---- Settings: the Find side follows the Find copies (Custom) tick, and the other way round
+            Tab("TabSettings");
+            Render();
+            var table = view.FindControl<Border>("IgnoreTable")!;
+            ComboBox SideBox(string rule) => table.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "IgnSide:" + rule);
+            CheckBox FindTick(string rule) => table.GetVisualDescendants().OfType<CheckBox>().Single(c => c.Tag as string == "use-find:" + rule);
+            Assert.Equal("—", SideBox("node_modules").SelectedItem); // Find copies (Custom) off
+            Assert.Equal("A", SideBox("d.txt").SelectedItem);
+            Assert.Equal("—", SideBox(@"\keep.md").SelectedItem); // used by Docs only, not by Custom
+            SideBox("node_modules").SelectedIndex = 3; // A + B ticks it
+            Assert.True(FindTick("node_modules").IsChecked);
+            Assert.True(IgnoreSets.UseOf(t, "node_modules", false) is { Find: true, FindSide: "AB" });
+            Assert.True(IgnoreSets.LinkOf(photos, false, IgnoreSets.FolderKey("node_modules")) is { FindSide: "A" }); // the pair's side stays
+            var ft = FindTick("d.txt"); ft.IsChecked = false; Click(ft);
+            Assert.Equal("—", SideBox("d.txt").SelectedItem);
+            Assert.False(IgnoreSets.UseOf(t, "d.txt", true).Find);
+            ft.IsChecked = true; Click(ft); // ticking starts on A
+            Assert.Equal("A", SideBox("d.txt").SelectedItem);
+            SideBox("d.txt").SelectedIndex = 0; // — unticks it
+            Assert.False(FindTick("d.txt").IsChecked);
+            Assert.False(IgnoreSets.UseOf(t, "d.txt", true).Find);
+            // groups too
+            var gSide = view.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "GroupSide:Dev junk");
+            Assert.Equal("—", gSide.SelectedItem);
+            gSide.SelectedIndex = 2;
+            await Until(() => t.IgnoreGroups[0] is { Find: true, FindSide: "B" }, "group side");
+            Render();
+            Assert.True(view.GetVisualDescendants().OfType<CheckBox>().Single(c => c.Tag as string == "group-find:Dev junk").IsChecked);
+            if (shots != null) win.CaptureRenderedFrame()?.Save(Path.Combine(shots, "64-settings-sides.png"));
             win.Close();
         }
         finally

@@ -140,4 +140,52 @@ public class IgnoreSetsTests
         Assert.Equal("Dev junk", again.Targets.Single().IgnoreGroups.Single().Name);
         Assert.True(again.Targets.Single().StarterGroupsAdded);
     }
+
+    [Fact]
+    public void Find_copies_uses_each_rule_and_group_on_its_Find_side()
+    {
+        using var d = new TempDir();
+        var (t, photos, _) = Make(d);
+        t.IgnoredFolders.Add("Temp");
+        IgnoreSets.SetUse(t, "Temp", file: false, find: true);
+        Assert.Equal("A", IgnoreSets.UseOf(t, "Temp", false).FindSide); // existing and new rules: A
+        bool On(bool a) => IgnoreSets.CollectFind(t, null, a).Any(x => x.Rule == "Temp");
+        Assert.True(On(true));
+        Assert.False(On(false));
+        IgnoreSets.SetUse(t, "Temp", file: false, findSide: "B");
+        Assert.False(On(true));
+        Assert.True(On(false));
+        IgnoreSets.SetUse(t, "Temp", file: false, findSide: "AB");
+        Assert.True(On(true) && On(false));
+        Assert.Equal("A + B", IgnoreSets.SideText(IgnoreSets.UseOf(t, "Temp", false).FindSide));
+        // the side stays when the rule is renamed; Compare doesn't care about it
+        t.IgnoredFolders[0] = "Tmp";
+        IgnoreSets.MoveUse(t, "Temp", "Tmp", file: false);
+        Assert.Equal("AB", IgnoreSets.UseOf(t, "Tmp", false).FindSide);
+        Assert.True(IgnoreSets.ForCompare(t).IgnoreFolder("Tmp"));
+
+        // groups: one Custom side for the whole group (existing ones: A)
+        var g = new IgnoreGroup { Name = "G", Folders = { "cache" }, Find = true };
+        t.IgnoreGroups.Add(g);
+        IgnoreSets.Normalize(t);
+        Assert.Equal("A", g.FindSide);
+        Assert.Contains(IgnoreSets.CollectFind(t, null, true), x => x.Rule == "cache");
+        Assert.DoesNotContain(IgnoreSets.CollectFind(t, null, false), x => x.Rule == "cache");
+
+        // a folder pair has its own side on its link (A when ticked), apart from the Custom side
+        IgnoreSets.SetLink(photos, true, g.Id, compare: false, find: true);
+        Assert.Equal("A", IgnoreSets.LinkOf(photos, true, g.Id)!.FindSide);
+        IgnoreSets.SetLink(photos, true, g.Id, compare: false, find: true, findSide: "B");
+        Assert.DoesNotContain(IgnoreSets.CollectFind(t, photos, true), x => x.Rule == "cache");
+        Assert.Contains(IgnoreSets.CollectFind(t, photos, false), x => x.Rule == "cache");
+        Assert.Equal("A", g.FindSide); // Custom's side didn't change
+        Assert.Contains(IgnoreSets.CollectFind(t, null, true), x => x.Rule == "cache");
+        IgnoreSets.SetLink(photos, false, IgnoreSets.FolderKey("Tmp"), compare: false, find: true); // the rule: side AB in Settings, A here
+        Assert.Contains(IgnoreSets.CollectFind(t, photos, true), x => x.Rule == "Tmp");
+        Assert.DoesNotContain(IgnoreSets.CollectFind(t, photos, false), x => x.Rule == "Tmp");
+        // unticking forgets the side; ticking again starts on A
+        IgnoreSets.SetLink(photos, true, g.Id, compare: true, find: false);
+        IgnoreSets.SetLink(photos, true, g.Id, compare: true, find: true);
+        Assert.Equal("A", IgnoreSets.LinkOf(photos, true, g.Id)!.FindSide);
+    }
 }

@@ -52,7 +52,7 @@ public partial class TargetView
         var rows = new StackPanel();
         Control Row(int? i, IgnoreGroup? g)
         {
-            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions($"{GrpNameW},{GrpRulesW},{IgnUseW},{IgnFindW},{IgnActW}"), RowDefinitions = { new RowDefinition(GridLength.Auto) { MinHeight = 32 } } };
+            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions($"{GrpNameW},{GrpRulesW},{IgnUseW},{IgnFindW},{IgnSideW},{IgnActW}"), RowDefinitions = { new RowDefinition(GridLength.Auto) { MinHeight = 32 } } };
             TextBlock Cell(string text, int col, params string[] cls)
             {
                 var t = Ui.Text(text, cls);
@@ -70,7 +70,7 @@ public partial class TargetView
             if (g == null)
             {
                 Cell("Group", 0, "small"); Cell("Rules", 1, "small");
-                foreach (var h in new[] { Cell("Compare (Download path)", 2, "small"), Cell("Find copies (Custom)", 3, "small") })
+                foreach (var h in new[] { Cell("Compare (Download path)", 2, "small"), Cell("Find copies (Custom)", 3, "small"), Cell("Find side (Custom)", 4, "small") })
                 { h.TextWrapping = Avalonia.Media.TextWrapping.Wrap; h.TextTrimming = Avalonia.Media.TextTrimming.None; h.Margin = new Thickness(10, 4, 6, 4); }
                 border.Bind(Border.BackgroundProperty, border.GetResourceObservable("Panel2"));
                 border.BorderThickness = new Thickness(0, 0, 0, 1);
@@ -90,7 +90,16 @@ public partial class TargetView
                 return b;
             }
             Tick(g.Compare, 2, "group-compare:" + g.Name, "Use when comparing the download path (and in the Restore tree and Search whole backup). Folder pairs have their own ticks.", on => { g.Compare = on; IgnoreUseChanged(true, on); LoadIgnoreGroups(); });
-            Tick(g.Find, 3, "group-find:" + g.Name, "Use in Find copies with Custom (Path A / Path B typed in). Folder pairs have their own ticks.", on => { g.Find = on; IgnoreUseChanged(false, false); LoadIgnoreGroups(); });
+            Tick(g.Find, 3, "group-find:" + g.Name, "Use in Find copies with Custom (Path A / Path B typed in); ticking it starts on side A. Folder pairs have their own ticks.", on => { g.Find = on; g.FindSide = "A"; IgnoreUseChanged(false, false); LoadIgnoreGroups(); });
+            var side = SideCombo(g.Find, g.FindSide, "GroupSide:" + g.Name, s =>
+            {
+                g.Find = s != null;
+                g.FindSide = s ?? "A";
+                IgnoreUseChanged(false, false);
+                Avalonia.Threading.Dispatcher.UIThread.Post(LoadIgnoreGroups);
+            });
+            Grid.SetColumn(side, 4);
+            grid.Children.Add(side);
             var edit = Ui.Button("✎", "plain small", async (_, _) => await EditIgnoreGroup(g));
             edit.Tag = "group-edit:" + g.Name;
             ToolTip.SetTip(edit, $"Edit {g.Name}");
@@ -98,7 +107,7 @@ public partial class TargetView
             rm.Tag = "group-remove:" + g.Name;
             ToolTip.SetTip(rm, $"Delete {g.Name}");
             var acts = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Children = { edit, rm } };
-            Grid.SetColumn(acts, 4);
+            Grid.SetColumn(acts, 5);
             grid.Children.Add(acts);
             var key = i % 2 == 1 ? "Panel2" : "Panel";
             border.Bind(Border.BackgroundProperty, border.GetResourceObservable(key));
@@ -480,15 +489,15 @@ public partial class TargetView
         var panel = new StackPanel { Spacing = 4 };
         panel.Children.Add(Ui.Text("Ignore rules for this pair", "muted"));
         panel.Children.Add(Ui.Text("Tick where each rule or group applies when this pair is compared or searched (also in a pair group). "
-            + "Separate from the ticks in Settings, which don't apply to folder pairs.", "muted", "small"));
+            + "Separate from the ticks in Settings, which don't apply to folder pairs. Find side: which side this pair's Find copies leaves it out of (A = the PC folder, B = the target), apart from the Custom side in Settings.", "muted", "small"));
         var rows = new StackPanel();
         var table = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), ClipToBounds = true, HorizontalAlignment = HorizontalAlignment.Left, Child = rows, Name = "PairIgnoreTable" };
         table.Bind(Border.BorderBrushProperty, table.GetResourceObservable("Line"));
-        var picks = new List<(bool Group, string Key, CheckBox C, CheckBox F)>();
+        var picks = new List<(bool Group, string Key, CheckBox C, CheckBox F, ComboBox S)>();
         int i = 0;
         Control Row(string type, string name, string within, bool group, string key, string tagName)
         {
-            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("64,200,150,80,90"), RowDefinitions = { new RowDefinition(GridLength.Auto) { MinHeight = 30 } } };
+            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("64,200,150,80,90,84"), RowDefinitions = { new RowDefinition(GridLength.Auto) { MinHeight = 30 } } };
             int c = 0;
             foreach (var (text, cls) in new[] { (type, i < 0 ? "small" : ""), (name, group || i < 0 ? "" : "mono"), (within, i < 0 ? "small" : within.StartsWith('(') ? "muted" : "mono") })
             {
@@ -504,7 +513,7 @@ public partial class TargetView
             var border = new Border { Child = grid };
             if (key.Length == 0)
             {
-                foreach (var (text, col) in new[] { ("Compare", 3), ("Find copies", 4) })
+                foreach (var (text, col) in new[] { ("Compare", 3), ("Find copies", 4), ("Find side", 5) })
                 {
                     var h = Ui.Text(text, "small");
                     h.VerticalAlignment = VerticalAlignment.Center;
@@ -530,8 +539,13 @@ public partial class TargetView
             var cb = Tick(link?.Compare == true, 3, "pair-compare:" + tagName);
             var fb = Tick(link?.Find == true, 4, "pair-find:" + tagName);
             ToolTip.SetTip(cb, "Use when this pair is compared and backed up");
-            ToolTip.SetTip(fb, "Use when this pair is searched in Find copies");
-            picks.Add((group, key, cb, fb));
+            ToolTip.SetTip(fb, "Use when this pair is searched in Find copies; ticking it starts on side A");
+            bool quiet = false;
+            var sb = SideCombo(link?.Find == true, link?.FindSide ?? "A", "PairSide:" + tagName, s => { if (!quiet) fb.IsChecked = s != null; });
+            fb.Click += (_, _) => { quiet = true; sb.SelectedIndex = fb.IsChecked == true ? 1 : 0; quiet = false; };
+            Grid.SetColumn(sb, 5);
+            grid.Children.Add(sb);
+            picks.Add((group, key, cb, fb, sb));
             border.Bind(Border.BackgroundProperty, border.GetResourceObservable(i++ % 2 == 1 ? "Panel2" : "Panel"));
             return border;
         }
@@ -547,6 +561,7 @@ public partial class TargetView
         if (picks.Count == 0) panel.Children.Add(Ui.Text("No rules or groups yet: add them in Settings › Ignored folders and files.", "muted", "small"));
         else panel.Children.Add(new ScrollViewer { MaxHeight = 260, Content = table });
         return (panel, () => picks.Where(x => x.C.IsChecked == true || x.F.IsChecked == true)
-            .Select(x => new PairIgnoreLink { Group = x.Group, Key = x.Key, Compare = x.C.IsChecked == true, Find = x.F.IsChecked == true }).ToList());
+            .Select(x => new PairIgnoreLink { Group = x.Group, Key = x.Key, Compare = x.C.IsChecked == true, Find = x.F.IsChecked == true,
+                FindSide = x.S.SelectedIndex switch { 2 => "B", 3 => "AB", _ => "A" } }).ToList());
     }
 }

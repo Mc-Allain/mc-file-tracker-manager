@@ -56,7 +56,7 @@ public partial class TargetView
 
     async Task EditRecord(Record? existing)
     {
-        var d = new DialogWindow(existing == null ? "New folder pair" : "Edit folder pair", 620);
+        var d = new DialogWindow(existing == null ? "New folder pair" : "Edit folder pair", 720);
         d.Body.Children.Add(Ui.Text("Name", "muted"));
         var name = new TextBox { Text = existing?.Name ?? "" , Watermark = "e.g. Photos" };
         d.Body.Children.Add(name);
@@ -351,7 +351,23 @@ public partial class TargetView
     }
 
     // Settings › Ignored folders and files: one table. Fixed column widths keep each ✕ right next to its rule.
-    const double IgnTypeW = 58, IgnRuleW = 170, IgnWithinW = 140, IgnMatchW = 210, IgnUseW = 120, IgnFindW = 110, IgnActW = 76;
+    const double IgnTypeW = 60, IgnRuleW = 156, IgnWithinW = 124, IgnMatchW = 170, IgnSideW = 84, IgnUseW = 110, IgnFindW = 100, IgnActW = 76;
+
+    /// <summary>A Find side dropdown: "—" (not used in Find copies there), A, B or A + B. Picking a side turns Find copies
+    /// on; "—" turns it off. <paramref name="set"/> gets null for "—".</summary>
+    static ComboBox SideCombo(bool on, string side, string name, Action<string?> set)
+    {
+        var c = new ComboBox
+        {
+            ItemsSource = new[] { "—", "A", "B", "A + B" },
+            SelectedIndex = !on ? 0 : IgnoreSets.CleanSide(side) switch { "B" => 2, "AB" => 3, _ => 1 },
+            Name = name, MinWidth = 0, Padding = new Avalonia.Thickness(6, 2), Margin = new Avalonia.Thickness(2, 3),
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+        };
+        ToolTip.SetTip(c, "Which side it leaves files out of in Find copies (A = the PC folder, B = the target). — = not used in Find copies here. Compare always uses both sides.");
+        c.SelectionChanged += (_, _) => set(c.SelectedIndex switch { 0 => null, 2 => "B", 3 => "AB", _ => "A" });
+        return c;
+    }
 
     // the row being edited (only one at a time), what's typed in it, and why it couldn't be saved
     (bool File, string Rule)? _editingIgnore;
@@ -411,7 +427,7 @@ public partial class TargetView
     /// <summary>A table row: striped, highlighted under the mouse; yours end with ✕, built-in ones with 🔒.</summary>
     Control IgnoreRow(int? index, string type, string rule, string matches, bool header = false, bool muted = false, bool? userFile = null)
     {
-        var g = new Grid { ColumnDefinitions = new ColumnDefinitions($"{IgnTypeW},{IgnRuleW},{IgnWithinW},{IgnMatchW},{IgnUseW},{IgnFindW},{IgnActW}"), RowDefinitions = { new RowDefinition(GridLength.Auto) { MinHeight = 32 } } };
+        var g = new Grid { ColumnDefinitions = new ColumnDefinitions($"{IgnTypeW},{IgnRuleW},{IgnWithinW},{IgnMatchW},{IgnUseW},{IgnFindW},{IgnSideW},{IgnActW}"), RowDefinitions = { new RowDefinition(GridLength.Auto) { MinHeight = 32 } } };
         bool editing = userFile is bool uf && _editingIgnore is { } ed && ed.File == uf && ed.Rule == rule;
         TextBlock Cell(string text, int col, params string[] cls)
         {
@@ -436,8 +452,13 @@ public partial class TargetView
         var withinText = header ? "Within" : userFile is bool uw ? IgnoreSets.UseOf(_t, rule, uw).Within : "";
         var cW = Cell(withinText.Length > 0 || header ? withinText : "(anywhere)", 2, header ? extra : withinText.Length > 0 ? extra.Append("mono").ToArray() : new[] { "muted", "small" });
         var c2 = Cell(matches, 3, header ? extra : extra.Append("small").ToArray());
+        var sideText = header ? "Find side (Custom)" : userFile != null ? "" : type.Length > 0 ? "A + B" : "";
+        var cS = Cell(sideText, 6, header ? extra : new[] { "muted" });
+        ToolTip.SetTip(cS, header ? "Which side Find copies (Custom) leaves it out of (A = the PC folder, B = the target). — = not ticked for Find copies (Custom). Folder pairs choose their own. Compare always uses both." : sideText);
+        if (header) { cS.TextWrapping = Avalonia.Media.TextWrapping.Wrap; cS.TextTrimming = Avalonia.Media.TextTrimming.None; }
         if (header)
         {
+            cS.FontWeight = Avalonia.Media.FontWeight.SemiBold;
             var c3 = Cell("Compare (Download path)", 4, extra);
             var c4 = Cell("Find copies (Custom)", 5, extra);
             foreach (var h in new[] { c3, c4 }) { h.TextWrapping = Avalonia.Media.TextWrapping.Wrap; h.TextTrimming = Avalonia.Media.TextTrimming.None; h.Margin = new Avalonia.Thickness(10, 4, 6, 4); }
@@ -457,7 +478,22 @@ public partial class TargetView
                 return b;
             }
             Tick(use.Compare, 4, "use-compare:" + rule, "Use when comparing the download path (and in the Restore tree and Search whole backup). Folder pairs have their own ticks.", on => { IgnoreSets.SetUse(_t, rule, uf2, compare: on); IgnoreUseChanged(true, on); });
-            Tick(use.Find, 5, "use-find:" + rule, "Use in Find copies with Custom (Path A / Path B typed in). Folder pairs have their own ticks.", on => { IgnoreSets.SetUse(_t, rule, uf2, find: on); IgnoreUseChanged(false, false); });
+            ComboBox? sideBox = null;
+            var findTick = Tick(use.Find, 5, "use-find:" + rule, "Use in Find copies with Custom (Path A / Path B typed in); ticking it starts on side A. Folder pairs have their own ticks.", on =>
+            {
+                IgnoreSets.SetUse(_t, rule, uf2, find: on, findSide: "A");
+                if (sideBox != null) { var keep = sideBox; sideBox = null; keep.SelectedIndex = on ? 1 : 0; sideBox = keep; }
+                IgnoreUseChanged(false, false);
+            });
+            sideBox = SideCombo(use.Find, use.FindSide, "IgnSide:" + rule, side =>
+            {
+                if (sideBox == null) return; // set from the tick
+                IgnoreSets.SetUse(_t, rule, uf2, find: side != null, findSide: side ?? "A");
+                findTick.IsChecked = side != null;
+                IgnoreUseChanged(false, false);
+            });
+            Grid.SetColumn(sideBox, 6);
+            g.Children.Add(sideBox);
         }
         else if (muted && type.Length > 0)
         {
@@ -522,7 +558,7 @@ public partial class TargetView
             var acts = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 2,
                                         HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
                                         Children = { save, cancel } };
-            Grid.SetColumn(acts, 6);
+            Grid.SetColumn(acts, 7);
             g.Children.Add(acts);
             if (_editError != null)
             {
@@ -532,7 +568,7 @@ public partial class TargetView
                 g.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
                 Grid.SetRow(err, 1);
                 Grid.SetColumn(err, 1);
-                Grid.SetColumnSpan(err, 6);
+                Grid.SetColumnSpan(err, 7);
                 g.Children.Add(err);
             }
         }
@@ -547,7 +583,7 @@ public partial class TargetView
             var acts = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 2,
                                         HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
                                         Children = { edit, rm } };
-            Grid.SetColumn(acts, 6);
+            Grid.SetColumn(acts, 7);
             g.Children.Add(acts);
         }
         else if (muted && type.Length > 0)
@@ -556,7 +592,7 @@ public partial class TargetView
             lockIcon.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center;
             lockIcon.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center;
             ToolTip.SetTip(lockIcon, "Built in: always ignored, can't be removed");
-            Grid.SetColumn(lockIcon, 6);
+            Grid.SetColumn(lockIcon, 7);
             g.Children.Add(lockIcon);
         }
         return row;
@@ -689,7 +725,7 @@ public partial class TargetView
         IgnoreFileErrText.Text = err ?? "";
         if (err != null) return;
         var within = IgnoreFileWithinBox.Text ?? "";
-        if (IgnoreRules.ParseWithin(within).Count > 0) IgnoreSets.SetUse(_t, rule, true, within: within); // before it's applied
+        IgnoreSets.SetUse(_t, rule, true, within: within); // before it's applied
         AddFileRules(new[] { rule });
         IgnoreFileBox.Text = "";
         IgnoreFileWithinBox.Text = "";

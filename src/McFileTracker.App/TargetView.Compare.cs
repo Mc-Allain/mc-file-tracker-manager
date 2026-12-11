@@ -147,7 +147,7 @@ public partial class TargetView
 
     async void CompareClick(object? s, RoutedEventArgs? e) => await RunCompare();
 
-    async Task RunCompare(SourceOption? opt = null)
+    async Task RunCompare(SourceOption? opt = null, bool keep = false)
     {
         if (_busy) return;
         opt ??= SourceBox.SelectedItem as SourceOption;
@@ -190,26 +190,40 @@ public partial class TargetView
         }
         var took = EndWork();
 
+        var ticks = new Dictionary<(string, string), bool?>();
+        if (keep)
+            foreach (var leaf in _rows.SelectMany(r => r.Leaves))
+                ticks[(leaf.Result.Session.RecordId ?? "", leaf.Item.RelPath.ToLowerInvariant())] = leaf.IsChecked;
         _currentSource = opt;
         _results.Clear();
         _results.AddRange(results);
         _rows.Clear();
         foreach (var r in results)
             foreach (var item in r.Items)
-                _rows.Add(new ResultRow(item, r, null, r.Session.Name, VideoLimitBytes, QueueTotals));
+            {
+                var row = new ResultRow(item, r, null, r.Session.Name, VideoLimitBytes, QueueTotals);
+                if (keep)
+                    foreach (var leaf in row.Leaves)
+                        if (ticks.TryGetValue((r.Session.RecordId ?? "", leaf.Item.RelPath.ToLowerInvariant()), out var v)) leaf.IsChecked = v ?? false;
+                _rows.Add(row);
+            }
         // pair groups: one section per folder pair (its name is the section header, so no column for it)
         ResultsGrid.Columns.First(c => c.SortMemberPath == "Record").IsVisible = false;
         _cmpPairs.Shown.Clear();
         _cmpCollapsed.Clear();
         BuildPairChips(CmpPairChips, results.Select(r => (r.Session.Name, r.Items.Sum(i => i.FileCount))).ToList(), _cmpPairs, RebuildView, "CmpPair");
         // every comparison starts with New and Modified only; Unchanged and Only in backup are there to turn on
-        FNew.IsChecked = true;
-        FMod.IsChecked = true;
-        FSame.IsChecked = false;
-        FGone.IsChecked = false;
+        if (!keep)
+        {
+            FNew.IsChecked = true;
+            FMod.IsChecked = true;
+            FSame.IsChecked = false;
+            FGone.IsChecked = false;
+        }
         ShowCompareInfo();
         RebuildView();
         UpdateButtons();
+        if (keep) { Win.ShowToast("Compared again with the changed ignore lists"); return; }
 
         int toBackUp = results.Sum(r => r.Count(ItemStatus.New) + r.Count(ItemStatus.NewFolder) + r.Count(ItemStatus.Modified));
         long bytes = results.Sum(r => r.Bytes(ItemStatus.New) + r.Bytes(ItemStatus.NewFolder) + r.Bytes(ItemStatus.Modified));

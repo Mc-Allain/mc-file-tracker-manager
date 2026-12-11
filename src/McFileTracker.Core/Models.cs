@@ -86,6 +86,8 @@ public sealed class PairIgnoreLink
     public string Key { get; set; } = "";
     public bool Compare { get; set; } = true;
     public bool Find { get; set; } = true;
+    /// <summary>This pair's own Find side ("A", "B" or "AB"), apart from the Custom side in Settings.</summary>
+    public string FindSide { get; set; } = "A";
 }
 
 /// <summary>Where an ignore rule or group is used.</summary>
@@ -95,6 +97,9 @@ public sealed class IgnoreUse
     public bool Find { get; set; }
     /// <summary>The folders the rule counts within ("Documents; Videos"); empty = from the compared folder.</summary>
     public string Within { get; set; } = "";
+    /// <summary>Find copies (Custom): which side it leaves files out of ("A", "B" or "AB"); only when Find is on.
+    /// Folder pairs have their own side on their link. Compare always uses both.</summary>
+    public string FindSide { get; set; } = "A";
 }
 
 /// <summary>A named set of folder and file rules (same syntax as the target's own list).</summary>
@@ -112,6 +117,8 @@ public sealed class IgnoreGroup
     public Dictionary<string, string> Within { get; set; } = new();
     /// <summary>The "Within" for every rule of the group that has none of its own ("" = from the compared folder).</summary>
     public string GroupWithin { get; set; } = "";
+    /// <summary>Find copies (Custom): which side the group leaves files out of ("A", "B" or "AB"); only when Find is on.</summary>
+    public string FindSide { get; set; } = "A";
 }
 
 /// <summary>A named set of records that can be compared and backed up together.</summary>

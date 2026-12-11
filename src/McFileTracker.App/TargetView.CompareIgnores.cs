@@ -219,7 +219,11 @@ public partial class TargetView
         await d.ShowDialog(Win);
 
         // the comparison follows: fewer ignored = compare again; more = filtered at once
-        if (removed) IgnoreChanged();
+        if (removed)
+        {
+            if (_results.Count > 0 && _currentSource != null) await RunCompare(_currentSource, keep: true);
+            else if (Tree.ItemsSource != null) LoadTree();
+        }
         else if (added) ApplyAddedIgnores();
         ShowCmpIgnoreBox();
     }
