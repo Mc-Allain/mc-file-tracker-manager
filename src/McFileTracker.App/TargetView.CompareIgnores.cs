@@ -64,14 +64,18 @@ public partial class TargetView
         CmpIgnoreGroup.Children.Add(row);
     }
 
-    async Task CompareIgnoreDialog(List<CmpSource> sources)
+    /// <param name="title">another tab's own dialog (Check duplicates), with its <paramref name="intro"/>, what's greyed
+    /// in "+ Add from Settings" (<paramref name="settingsUse"/>: why, or null) and what happens after closing
+    /// (<paramref name="after"/>: added, removed); by default Compare's</param>
+    async Task CompareIgnoreDialog(List<CmpSource> sources, string? title = null, string? intro = null,
+        Func<bool, string, string?>? settingsUse = null, Func<bool, bool, Task>? after = null)
     {
         if (_busy || sources.Count == 0) return;
         bool many = sources.Count > 1, added = false, removed = false;
-        var d = new DialogWindow("Ignored folders and files for Compare", 760);
-        d.Body.Children.Add(Ui.Text((many ? "Left out of this comparison, per folder pair, " : "Left out of this comparison, ")
+        var d = new DialogWindow(title ?? "Ignored folders and files for Compare", 760);
+        d.Body.Children.Add(Ui.Text(intro ?? ((many ? "Left out of this comparison, per folder pair, " : "Left out of this comparison, ")
             + "on both sides, until the app closes. Added to what the " + (many ? "folder pairs use" : sources[0].RecordId == null ? "Settings ticks (Compare (Download path)) give" : "folder pair uses")
-            + ". Backing up follows the comparison, so these aren't backed up either.", "muted"));
+            + ". Backing up follows the comparison, so these aren't backed up either."), "muted"));
         var table = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), ClipToBounds = true, HorizontalAlignment = HorizontalAlignment.Left, Name = "CmpIgnTable" };
         table.Bind(Border.BorderBrushProperty, table.GetResourceObservable("Line"));
         d.Body.Children.Add(new ScrollViewer { MaxHeight = 380, Content = table });
@@ -197,6 +201,7 @@ public partial class TargetView
         {
             var s = Source();
             if (CmpIgnoresFor(s.Key).Refs.Any(r => r.Group == group && r.Key == key)) return "already added";
+            if (settingsUse != null) return settingsUse(group, key);
             var rec = _t.Records.FirstOrDefault(r => r.Id == s.RecordId);
             if (rec == null)
             {
@@ -218,6 +223,7 @@ public partial class TargetView
         d.AddButton("Close", "accent", () => d.Close(), isCancel: true);
         await d.ShowDialog(Win);
 
+        if (after != null) { await after(added, removed); return; }
         // the comparison follows: fewer ignored = compare again; more = filtered at once
         if (removed)
         {

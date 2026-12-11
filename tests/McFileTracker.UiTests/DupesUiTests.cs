@@ -76,7 +76,10 @@ public class DupesUiTests
 
             // ---- inside the target (the whole target), same name and size
             Tab("TabDupes");
-            Assert.Contains("1 rule", view.FindControl<TextBlock>("DupIgnoreText")!.Text);
+            TextBlock DupSummary() => view.FindControl<StackPanel>("DupIgnoreGroup")!.GetVisualDescendants().OfType<TextBlock>().Single(x => x.Name == "DupIgnoreSummary");
+            Button DupIgnBtn() => view.FindControl<StackPanel>("DupIgnoreGroup")!.GetVisualDescendants().OfType<Button>().Single();
+            Render();
+            Assert.Contains("From Settings: 1 rule", DupSummary().Text);
             Click(view.FindControl<Button>("DupBtn")!);
             await Until(() => !view.IsBusy && view.DupView.Count > 0, "checked");
             Assert.Equal(4, view.DupView.Count); // Cache\x.txt is left out
@@ -98,6 +101,46 @@ public class DupesUiTests
             Click(view.FindControl<Button>("DupQueueBtn")!);
             for (int i = 0; i < 20; i++) { Dispatcher.UIThread.RunJobs(); await Task.Delay(10); }
             Assert.Equal(2, t.DeleteQueue.Count);
+
+            // ---- right-click › Add to ignored folders (temporary): Old holds only Photos\a.jpg, so it's Old; the set goes
+            var dGrid = view.FindControl<DataGrid>("DupGrid")!;
+            DialogWindow? dlg = null;
+            async Task<DialogWindow> Wait(string title) { await Until(() => (dlg = DialogWindow.Open.LastOrDefault(x => x.Title == title)) != null, title); Render(); return dlg!; }
+            Button In(DialogWindow d, string text) => d.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == text);
+            dGrid.SelectedItems.Clear();
+            dGrid.SelectedItems.Add(view.DupView.First(r => r.PathText == @"Old\Photos\a.jpg"));
+            dGrid.ContextMenu!.Items.OfType<MenuItem>().First(m => m.Header as string == "Add to ignored folders…").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            var fd = await Wait("Add to ignored folders");
+            Assert.Equal(new[] { "Old" }, ((List<IgnorePickItem>)fd.GetVisualDescendants().OfType<ListBox>().Single(l => l.Name == "IgnPickList").ItemsSource!).Select(i => i.Path));
+            Assert.DoesNotContain(fd.GetVisualDescendants().OfType<RadioButton>(), r => r.Name == "IgnPickBoth"); // no sides
+            Click(In(fd, "Ignore"));
+            await Until(() => DialogWindow.Open.Count == 0, "closed");
+            Assert.DoesNotContain(view.DupView, r => r.PathText.EndsWith("a.jpg")); // one copy left: not a duplicate any more
+            Assert.Equal("Ignored folders and files… (1)", DupIgnBtn().Content);
+            Assert.Contains(@"This session: \Old", DupSummary().Text);
+            Assert.DoesNotContain(@"\Old", t.IgnoredFolders);
+
+            // the tab's dialog is Compare's: removing it checks again by itself
+            Click(DupIgnBtn());
+            var sd = await Wait("Ignored folders and files for Check duplicates");
+            Assert.False(sd.GetVisualDescendants().OfType<CheckBox>().Single(c => c.Tag as string == "from-settings:folder:Cache").IsEnabled); // ticked Check duplicates
+            Click(sd.GetVisualDescendants().OfType<Button>().Single(b => b.Tag as string == @"cmp-ign-remove:Folder:\Old"));
+            Click(In(sd, "Close"));
+            await Until(() => DialogWindow.Open.Count == 0 && !view.IsBusy && view.DupView.Any(r => r.PathText == @"Old\Photos\a.jpg"), "checked again");
+
+            // ---- right-click › Add file to ignored files (permanent, one file: an individual rule with only Check duplicates)
+            dGrid.SelectedItems.Clear();
+            dGrid.SelectedItems.Add(view.DupView.First(r => r.PathText == @"Docs\Copy\x.txt"));
+            dGrid.ContextMenu!.Items.OfType<MenuItem>().First(m => m.Header as string == "Add file to ignored files…").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            var ff = await Wait("Add to ignored files");
+            ff.GetVisualDescendants().OfType<RadioButton>().Single(r => r.Name == "IgnPermanent").IsChecked = true;
+            Render();
+            Assert.True(ff.GetVisualDescendants().OfType<RadioButton>().Single(r => r.Name == "IgnIndividual").IsChecked);
+            Click(In(ff, "Ignore"));
+            await Until(() => DialogWindow.Open.Count == 0, "closed");
+            Assert.Contains(@"Docs\Copy\x.txt", t.IgnoredFiles);
+            Assert.True(IgnoreSets.UseOf(t, @"Docs\Copy\x.txt", true) is { Dupes: true, Compare: false, Find: false });
+            Assert.DoesNotContain(view.DupView, r => r.PathText.EndsWith("x.txt"));
 
             // ---- a custom path (on the PC), by content: PC side
             view.FindControl<ComboBox>("DupSourceBox")!.SelectedIndex = 1;

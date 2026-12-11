@@ -341,7 +341,8 @@
                 <TextBox Grid.Row="1" Grid.Column="1" x:Name="DupPath" Classes="mono" Watermark="Folder inside the target (empty = the whole target)"/>
                 <Button Grid.Row="1" Grid.Column="2" Classes="ghost" Content="Browse…" Click="DupBrowse"/>
               </Grid>
-              <TextBlock x:Name="DupIgnoreText" Classes="muted small" TextWrapping="Wrap"/>
+              <!-- one line: "Ignored folders and files… (n)" and what's ignored; the session list is edited in a dialog -->
+              <StackPanel x:Name="DupIgnoreGroup" Spacing="8"/>
               <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="14">
                 <RadioButton x:Name="DupByName" GroupName="dupmatch" IsChecked="True" Content="Same name and size (quick)"/>
                 <RadioButton Grid.Column="1" x:Name="DupByContent" GroupName="dupmatch" Content="Same content (reads files: slower)"/>
@@ -387,6 +388,9 @@
                   <MenuItem Header="Open (a read-only copy for files in the target)" Click="DupOpenClick"/>
                   <MenuItem Header="Open in Explorer" Click="DupExplorerClick"/>
                   <MenuItem Header="Copy path" Click="DupCopyClick"/>
+                  <Separator/>
+                  <MenuItem Header="Add to ignored folders…" Click="DupIgnoreFoldersClick"/>
+                  <MenuItem Header="Add file to ignored files…" Click="DupIgnoreFilesClick"/>
                   <Separator/>
                   <MenuItem Header="Add to delete queue" Click="DupQueueSelectedClick" Foreground="{DynamicResource Danger}"/>
                 </ContextMenu>

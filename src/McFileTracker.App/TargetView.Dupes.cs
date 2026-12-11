@@ -60,14 +60,65 @@ public partial class TargetView
         DupPathLabel.Text = DupInTarget ? "Folder in the target" : "Folder";
         DupPath.Watermark = DupInTarget ? "Folder inside the target (empty = the whole target)" : "Any folder, e.g. D:\\Photos";
         DupPath.Text = "";
+        ShowDupIgnores();
     }
 
-    /// <summary>What's left out: the built-in rules, the app's folders at the target root, and Settings' Check duplicates ticks.</summary>
+    /// <summary>This session's list: one for "inside the target", one for a custom path (until the app closes).</summary>
+    string DupKey => $"{_t.Id}:dup:{(DupInTarget ? "target" : "custom")}";
+
+    /// <summary>Everything Check duplicates leaves out (besides the built-in rules): Settings' Check duplicates ticks and
+    /// this session's list.</summary>
+    List<IgnoreSpec> DupSpecs(string key)
+    {
+        var c = CmpIgnoresFor(key);
+        return IgnoreSets.CollectDupes(_t).Concat(c.Typed).Concat(c.Refs.SelectMany(RefSpecs)).ToList();
+    }
+
+    /// <summary>The line above the results: "Ignored folders and files… (n)" and what's ignored.</summary>
     void ShowDupIgnores()
     {
+        DupIgnoreGroup.Children.Clear();
+        var c = CmpIgnoresFor(DupKey);
         var used = IgnoreSets.DescribeDupes(_t);
-        DupIgnoreText.Text = "Ignoring: the built-in rules" + (used.Length > 0 ? " and " + used : "")
-            + " (tick Check duplicates in Settings › Ignored folders and files to add more). Empty files aren't listed.";
+        var session = string.Join(", ", c.Typed.Select(x => x.Rule + (x.Within.Length > 0 ? $" (within {x.Within})" : "")).Concat(c.Refs.Select(RefLabel)));
+        var bits = new[] { used.Length > 0 ? "From Settings: " + used : "", session.Length > 0 ? "This session: " + session : "" }.Where(x => x.Length > 0).ToList();
+        var summary = (bits.Count == 0 ? "Nothing ignored (besides the built-in rules)." : string.Join(" · ", bits)) + " Empty files aren't listed.";
+        var row = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 10 };
+        var btn = Ui.Button($"Ignored folders and files… ({c.Count})", "ghost", async (_, _) => await DupIgnoreDialog());
+        btn.Name = "DupIgnoreDialogBtn";
+        btn.Tag = "lock";
+        ToolTip.SetTip(btn, "One-off folders and files to leave out of this check, until the app closes. For good: tick Check duplicates in Settings › Ignored folders and files.");
+        row.Children.Add(btn);
+        var text = Ui.Text(summary, "muted", "small");
+        text.Name = "DupIgnoreSummary";
+        text.TextWrapping = Avalonia.Media.TextWrapping.NoWrap;
+        text.TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis;
+        text.MaxWidth = 900;
+        text.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center;
+        ToolTip.SetTip(text, string.Join("\n", bits));
+        row.Children.Add(text);
+        DupIgnoreGroup.Children.Add(row);
+    }
+
+    /// <summary>The same dialog as Compare's, for this tab's list: greyed in "+ Add from Settings" is what's ticked
+    /// Check duplicates there. Afterwards the results follow: added = taken out at once, removed = checked again.</summary>
+    async Task DupIgnoreDialog()
+    {
+        await CompareIgnoreDialog(new List<CmpSource> { new(DupKey, DupInTarget ? "Inside the target" : "Custom path", null) },
+            "Ignored folders and files for Check duplicates",
+            "Left out of this check until the app closes, together with the rules ticked Check duplicates in Settings. A path with \\ counts from the folder that's checked.",
+            (group, key) =>
+            {
+                bool on = group ? _t.IgnoreGroups.FirstOrDefault(g => g.Id == key)?.Dupes == true
+                                : IgnoreSets.UseOf(_t, key[(key.StartsWith("file:") ? 5 : 7)..], key.StartsWith("file:")).Dupes;
+                return on ? "ticked Check duplicates in Settings" : null;
+            },
+            async (added, removed) =>
+            {
+                ShowDupIgnores();
+                if (removed && _dupChecked && _dupFolder != null) await RunDupes(keep: true);
+                else if (added) ApplyDupIgnores();
+            });
     }
 
     async void DupBrowse(object? s, RoutedEventArgs e)
@@ -91,7 +142,11 @@ public partial class TargetView
 
     async void DupClick(object? s, RoutedEventArgs? e) => await RunDupes();
 
-    async Task RunDupes()
+    /// <summary>The folder last checked and the list it used (for right-click ignores and updating the results).</summary>
+    string? _dupFolder;
+    string _dupFolderKey = "";
+
+    async Task RunDupes(bool keep = false)
     {
         if (_busy) return;
         InitDupes();
@@ -114,7 +169,8 @@ public partial class TargetView
         if (!Directory.Exists(folder)) { await Dialogs.Message(Win, "Folder", $"This folder doesn't exist:\n{folder}", error: true); return; }
 
         bool content = DupByContent.IsChecked == true;
-        var rules = new IgnoreRules(IgnoreSets.CollectDupes(_t)).WithRoot(folder);
+        var key = DupKey;
+        var rules = new IgnoreRules(DupSpecs(key)).WithRoot(folder);
         // a custom folder that contains the target: the backup isn't counted as copies of the PC files
         var skip = _root != null && !DupInTarget ? TargetLocator.SkipFor(folder, _root) : Array.Empty<string>();
         var root = _root;
@@ -135,7 +191,24 @@ public partial class TargetView
         var took = EndWork();
 
         bool inTarget = root != null && PathUtil.IsSameOrInside(folder, root);
-        _dupCollapsed.Clear();
+        var ticked = keep ? _dupRows.Where(r => r.IsChecked).Select(r => r.File.FullPath.ToLowerInvariant()).ToHashSet() : new();
+        if (!keep) _dupCollapsed.Clear();
+        SetDupRows(groups, inTarget, ticked);
+        _dupFolder = folder;
+        _dupFolderKey = key;
+        _dupChecked = true;
+        DupNote.Text = skip.Count > 0 ? $"This folder contains the target: {root} was skipped." : "";
+        DupNote.IsVisible = skip.Count > 0;
+        RebuildDupes();
+        if (keep) { Win.ShowToast("Checked again with the changed ignore list"); return; }
+        var summary = $"{Ui.N(groups.Count, "set", "sets")} of duplicates · {Ui.N(groups.Sum(g => g.Files.Count), "file", "files")} · {PathUtil.FormatBytes(groups.Sum(g => g.Freeable))} could be freed";
+        AddHistory(HistoryKind.Compare, $"Check duplicates · {folder}", summary, groups.Sum(g => g.Files.Count), groups.Sum(g => g.Freeable), 0, false, null, null);
+        NotifyIfLong(took, "Check duplicates finished", $"{_t.Label}: {summary}");
+    }
+
+    /// <summary>One row per copy, a header per set; <paramref name="ticked"/> (full paths, lower case) stay ticked.</summary>
+    void SetDupRows(List<DupGroup> groups, bool inTarget, HashSet<string> ticked)
+    {
         int i = 0;
         _dupRows = groups.SelectMany(g =>
         {
@@ -143,13 +216,125 @@ public partial class TargetView
             var header = $"{i}. {g.Name}   —   {g.Files.Count} copies · {PathUtil.FormatBytes(g.Size)} each · {PathUtil.FormatBytes(g.Freeable)} could be freed";
             return g.Files.Select(f => new DupRow { File = f, Set = g, Group = header, InTarget = inTarget, Changed = UpdateDupTicked });
         }).ToList();
-        _dupChecked = true;
-        DupNote.Text = skip.Count > 0 ? $"This folder contains the target: {root} was skipped." : "";
-        DupNote.IsVisible = skip.Count > 0;
+        foreach (var r in _dupRows) if (ticked.Contains(r.File.FullPath.ToLowerInvariant())) r.IsChecked = true;
+    }
+
+    /// <summary>After rules were added: the ignored copies leave at once (no new scan); a set left with one copy goes.</summary>
+    void ApplyDupIgnores()
+    {
+        if (_dupFolder == null || _dupRows.Count == 0) return;
+        var rules = new IgnoreRules(DupSpecs(_dupFolderKey)).WithRoot(_dupFolder);
+        var ticked = _dupRows.Where(r => r.IsChecked).Select(r => r.File.FullPath.ToLowerInvariant()).ToHashSet();
+        int before = _dupRows.Count;
+        var groups = _dupRows.Select(r => r.Set).Distinct()
+            .Select(g => new DupGroup(g.Name, g.Size, g.Files.Where(f => !rules.IsUnderIgnored(f.RelPath, false)).ToList()))
+            .Where(g => g.Files.Count > 1).OrderByDescending(g => g.Freeable).ThenBy(g => g.Name, PathUtil.Cmp).ToList();
+        SetDupRows(groups, _dupRows[0].InTarget, ticked);
         RebuildDupes();
-        var summary = $"{Ui.N(groups.Count, "set", "sets")} of duplicates · {Ui.N(groups.Sum(g => g.Files.Count), "file", "files")} · {PathUtil.FormatBytes(groups.Sum(g => g.Freeable))} could be freed";
-        AddHistory(HistoryKind.Compare, $"Check duplicates · {folder}", summary, groups.Sum(g => g.Files.Count), groups.Sum(g => g.Freeable), 0, false, null, null);
-        NotifyIfLong(took, "Check duplicates finished", $"{_t.Label}: {summary}");
+        if (before > _dupRows.Count) Win.ShowToast($"{Ui.N(before - _dupRows.Count, "file", "files")} left out of the results");
+    }
+
+    // ---------- right-click › add to ignored folders / files ----------
+
+    const string DupTempText = "Left out of this check until the app closes. It's listed under Ignored folders and files… above the results. A path (this path only) counts from the folder that was checked; checking another folder won't match it, a name (this name everywhere) works from any folder.";
+    const string DupPermText = "Added to Settings › Ignored folders and files with only Check duplicates ticked (Compare and Find copies stay off, so backups don't change). A path (this path only) counts from the folder that was checked.";
+    const string DupPermFileText = "Saved in Settings with only Check duplicates ticked (Compare and Find copies stay off, so backups don't change): 5 or fewer files as individual rules, more in a group. A path (this path only) counts from the folder that was checked.";
+
+    /// <summary>The checked folder and what's already ignored there, for bringing folders down to common ones.</summary>
+    PickRoots DupRoots(string key)
+    {
+        if (_dupFolder == null) return new PickRoots(Array.Empty<(string, string)>(), (_, _, _) => false);
+        var folder = _dupFolder;
+        var rules = new IgnoreRules(DupSpecs(key)).WithRoot(folder);
+        var skip = _root != null && !PathUtil.IsSameOrInside(folder, _root) ? TargetLocator.SkipFor(folder, _root) : Array.Empty<string>();
+        bool atTargetRoot = _root != null && PathUtil.Cmp.Equals(PathUtil.Normalize(folder), PathUtil.Normalize(_root));
+        return new PickRoots(new[] { (folder, "the folder") }, (r, rel, isFolder) =>
+        {
+            if (isFolder && skip.Count > 0 && skip.Contains(PathUtil.Normalize(Path.Combine(r, rel)), PathUtil.Cmp)) return true;
+            if (isFolder && atTargetRoot && !rel.Contains('\\') && IgnoreRules.TargetRootFolders.Contains(rel, PathUtil.Cmp)) return true;
+            return isFolder ? rules.IgnoreFolder(rel) : rules.IgnoreFile(PathUtil.NameOf(rel), rel);
+        });
+    }
+
+    async void DupIgnoreFoldersClick(object? s, RoutedEventArgs e)
+    {
+        if (_busy || _dupFolder == null) return;
+        var rows = DupGrid.SelectedItems.OfType<DupRow>().ToList();
+        var key = _dupFolderKey;
+        var items = FolderItems(rows.Select(r => (key, "", PathUtil.ParentRel(r.File.RelPath))), rows.Select(r => (key, r.File.RelPath)), DupRoots);
+        if (items.Count == 0)
+        {
+            Win.ShowToast(rows.Count == 0 ? "Select a row first." : "Files right in the checked folder have no folder to ignore.", error: true);
+            return;
+        }
+        var picked = await AskIgnore("Add to ignored folders", "Left out of Check duplicates. Nothing is deleted.",
+            items, matchChoice: true, files: false, side: null, DupTempText, DupPermText, "Check duplicates", NarrowNote);
+        if (picked == null || picked.Picks.Count == 0) return;
+        DupAddIgnores(picked, files: false);
+    }
+
+    async void DupIgnoreFilesClick(object? s, RoutedEventArgs e)
+    {
+        if (_busy || _dupFolder == null) return;
+        var rows = DupGrid.SelectedItems.OfType<DupRow>().ToList();
+        var seen = new HashSet<string>();
+        var items = rows.Where(r => seen.Add(r.File.RelPath.ToLowerInvariant()))
+            .Select(r => new IgnorePickItem { Key = _dupFolderKey, Path = r.File.RelPath }).ToList();
+        if (items.Count == 0) { Win.ShowToast("Select a file first.", error: true); return; }
+        var picked = await AskIgnore("Add to ignored files", "Left out of Check duplicates. Nothing is deleted.",
+            items, matchChoice: true, files: true, side: null, DupTempText, DupPermFileText, "Check duplicates");
+        if (picked == null || picked.Picks.Count == 0) return;
+        DupAddIgnores(picked, files: true);
+    }
+
+    /// <summary>Adds the right-click picks to this tab's session list (temporary), or to Settings with only Check
+    /// duplicates ticked (folders and up to 5 files as rules, more files in a group); the results follow at once.</summary>
+    void DupAddIgnores(IgnorePick picked, bool files)
+    {
+        string message;
+        if (!picked.Permanent)
+        {
+            var c = CmpIgnoresFor(_dupFolderKey);
+            var have = new HashSet<IgnoreSpec>(c.Typed);
+            int added = 0;
+            foreach (var (_, rule) in picked.Picks)
+                if (have.Add(new IgnoreSpec(rule, files))) { c.Typed.Add(new IgnoreSpec(rule, files)); added++; }
+            if (added == 0) { Win.ShowToast("Already ignored."); return; }
+            message = "Ignoring in this check: " + Names(picked);
+        }
+        else if (files && !picked.Individual)
+        {
+            var (g, added) = FilesIntoGroup(picked);
+            g.Dupes = true;
+            message = $"Saved in the ignore group \"{g.Name}\" (Check duplicates): {Ui.N(added, "file", "files")}";
+        }
+        else
+        {
+            var list = files ? _t.IgnoredFiles : _t.IgnoredFolders;
+            var have = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var x in list) have.TryAdd(x, x);
+            var names = new List<string>();
+            foreach (var (_, rule) in picked.Picks)
+            {
+                if (have.TryGetValue(rule, out var stored))
+                {
+                    if (IgnoreSets.UseOf(_t, stored, files).Dupes) continue;
+                    IgnoreSets.SetUse(_t, stored, files, dupes: true);
+                    names.Add(rule + " (already in Settings: now used here)");
+                    continue;
+                }
+                list.Add(rule);
+                have[rule] = rule;
+                IgnoreSets.SetUse(_t, rule, files, compare: false, find: false, dupes: true);
+                names.Add(rule);
+            }
+            if (names.Count == 0) { Win.ShowToast("Already ignored."); return; }
+            message = "Saved in Settings (Check duplicates): " + Shorten(names);
+        }
+        if (picked.Permanent) { Store.SaveTargets(); LoadIgnores(); LoadIgnoreGroups(); }
+        ShowDupIgnores();
+        ApplyDupIgnores();
+        Win.ShowToast(message);
     }
 
     void DupFilterChanged(object? s, SelectionChangedEventArgs e) { if (IsInitialized && _dupInitialized) RebuildDupes(); }
