@@ -36,7 +36,7 @@ public static class IgnoreSets
     public static IgnoreUse UseOf(Target t, string rule, bool file) =>
         t.IgnoreUsage.TryGetValue(file ? FileKey(rule) : FolderKey(rule), out var u) ? u : new IgnoreUse();
 
-    public static void SetUse(Target t, string rule, bool file, bool? compare = null, bool? find = null, string? within = null, string? findSide = null)
+    public static void SetUse(Target t, string rule, bool file, bool? compare = null, bool? find = null, string? within = null, string? findSide = null, bool? dupes = null)
     {
         var key = file ? FileKey(rule) : FolderKey(rule);
         var u = UseOf(t, rule, file);
@@ -45,8 +45,9 @@ public static class IgnoreSets
             Compare = compare ?? u.Compare, Find = find ?? u.Find,
             Within = within != null ? IgnoreRules.CleanWithin(within) : u.Within,
             FindSide = findSide != null ? CleanSide(findSide) : CleanSide(u.FindSide),
+            Dupes = dupes ?? u.Dupes,
         };
-        if (copy.Compare && !copy.Find && copy.Within.Length == 0 && copy.FindSide == "A") t.IgnoreUsage.Remove(key); // the default needs no entry
+        if (copy.Compare && !copy.Find && !copy.Dupes && copy.Within.Length == 0 && copy.FindSide == "A") t.IgnoreUsage.Remove(key); // the default needs no entry
         else t.IgnoreUsage[key] = copy;
     }
 
@@ -143,6 +144,28 @@ public static class IgnoreSets
             specs.AddRange(g.Files.Select(r => new IgnoreSpec(r, true, EffectiveWithin(g, r, true))));
         }
         return specs.Distinct().ToList();
+    }
+
+    /// <summary>The rules and groups ticked Check duplicates in Settings.</summary>
+    public static List<IgnoreSpec> CollectDupes(Target t)
+    {
+        var specs = t.IgnoredFolders.Where(r => UseOf(t, r, false).Dupes).Select(r => new IgnoreSpec(r, false, UseOf(t, r, false).Within))
+            .Concat(t.IgnoredFiles.Where(r => UseOf(t, r, true).Dupes).Select(r => new IgnoreSpec(r, true, UseOf(t, r, true).Within))).ToList();
+        foreach (var g in t.IgnoreGroups.Where(g => g.Dupes))
+        {
+            specs.AddRange(g.Folders.Select(r => new IgnoreSpec(r, false, EffectiveWithin(g, r, false))));
+            specs.AddRange(g.Files.Select(r => new IgnoreSpec(r, true, EffectiveWithin(g, r, true))));
+        }
+        return specs.Distinct().ToList();
+    }
+
+    /// <summary>"Dev junk + 3 rules" ticked Check duplicates, or "".</summary>
+    public static string DescribeDupes(Target t)
+    {
+        var parts = t.IgnoreGroups.Where(g => g.Dupes).Select(g => g.Name).ToList();
+        int n = t.IgnoredFolders.Count(r => UseOf(t, r, false).Dupes) + t.IgnoredFiles.Count(r => UseOf(t, r, true).Dupes);
+        if (n > 0) parts.Add(n == 1 ? "1 rule" : $"{n} rules");
+        return string.Join(" + ", parts);
     }
 
     /// <summary>Names of the groups that apply for this use, for summaries.</summary>

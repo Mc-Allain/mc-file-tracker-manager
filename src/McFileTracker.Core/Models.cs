@@ -102,6 +102,8 @@ public sealed class IgnoreUse
     /// <summary>Find copies (Custom): which side it leaves files out of ("A", "B" or "AB"); only when Find is on.
     /// Folder pairs have their own side on their link. Compare always uses both.</summary>
     public string FindSide { get; set; } = "A";
+    /// <summary>Used in Check duplicates.</summary>
+    public bool Dupes { get; set; }
 }
 
 /// <summary>A named set of folder and file rules (same syntax as the target's own list).</summary>
@@ -121,6 +123,8 @@ public sealed class IgnoreGroup
     public string GroupWithin { get; set; } = "";
     /// <summary>Find copies (Custom): which side the group leaves files out of ("A", "B" or "AB"); only when Find is on.</summary>
     public string FindSide { get; set; } = "A";
+    /// <summary>Used in Check duplicates.</summary>
+    public bool Dupes { get; set; }
 }
 
 /// <summary>A named set of records that can be compared and backed up together.</summary>

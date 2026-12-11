@@ -364,7 +364,7 @@ public partial class TargetView
     }
 
     // Settings › Ignored folders and files: one table. Fixed column widths keep each ✕ right next to its rule.
-    const double IgnTypeW = 60, IgnRuleW = 156, IgnWithinW = 124, IgnMatchW = 170, IgnSideW = 84, IgnUseW = 110, IgnFindW = 100, IgnActW = 76;
+    const double IgnTypeW = 60, IgnRuleW = 156, IgnWithinW = 124, IgnMatchW = 170, IgnSideW = 84, IgnUseW = 110, IgnFindW = 100, IgnDupW = 96, IgnActW = 76;
 
     /// <summary>A Find side dropdown: "—" (not used in Find copies there), A, B or A + B. Picking a side turns Find copies
     /// on; "—" turns it off. <paramref name="set"/> gets null for "—".</summary>
@@ -422,6 +422,7 @@ public partial class TargetView
             else IgnoreChanged();
         }
         ShowIgnoreBoxes(FindSource); // the Find copies summary line
+        if (_dupInitialized) ShowDupIgnores();
     }
 
     /// <summary>What a rule matches, in words.</summary>
@@ -440,7 +441,7 @@ public partial class TargetView
     /// <summary>A table row: striped, highlighted under the mouse; yours end with ✕, built-in ones with 🔒.</summary>
     Control IgnoreRow(int? index, string type, string rule, string matches, bool header = false, bool muted = false, bool? userFile = null)
     {
-        var g = new Grid { ColumnDefinitions = new ColumnDefinitions($"{IgnTypeW},{IgnRuleW},{IgnWithinW},{IgnMatchW},{IgnUseW},{IgnFindW},{IgnSideW},{IgnActW}"), RowDefinitions = { new RowDefinition(GridLength.Auto) { MinHeight = 32 } } };
+        var g = new Grid { ColumnDefinitions = new ColumnDefinitions($"{IgnTypeW},{IgnRuleW},{IgnWithinW},{IgnMatchW},{IgnUseW},{IgnFindW},{IgnSideW},{IgnDupW},{IgnActW}"), RowDefinitions = { new RowDefinition(GridLength.Auto) { MinHeight = 32 } } };
         bool editing = userFile is bool uf && _editingIgnore is { } ed && ed.File == uf && ed.Rule == rule;
         TextBlock Cell(string text, int col, params string[] cls)
         {
@@ -474,8 +475,9 @@ public partial class TargetView
             cS.FontWeight = Avalonia.Media.FontWeight.SemiBold;
             var c3 = Cell("Compare (Download path)", 4, extra);
             var c4 = Cell("Find copies (Custom)", 5, extra);
-            foreach (var h in new[] { c3, c4 }) { h.TextWrapping = Avalonia.Media.TextWrapping.Wrap; h.TextTrimming = Avalonia.Media.TextTrimming.None; h.Margin = new Avalonia.Thickness(10, 4, 6, 4); }
-            foreach (var c in new[] { c0, c1, cW, c2, c3, c4 }) c.FontWeight = Avalonia.Media.FontWeight.SemiBold;
+            var c5 = Cell("Check duplicates", 7, extra);
+            foreach (var h in new[] { c3, c4, c5 }) { h.TextWrapping = Avalonia.Media.TextWrapping.Wrap; h.TextTrimming = Avalonia.Media.TextTrimming.None; h.Margin = new Avalonia.Thickness(10, 4, 6, 4); }
+            foreach (var c in new[] { c0, c1, cW, c2, c3, c4, c5 }) c.FontWeight = Avalonia.Media.FontWeight.SemiBold;
         }
         else if (userFile is bool uf2)
         {
@@ -507,10 +509,11 @@ public partial class TargetView
             });
             Grid.SetColumn(sideBox, 6);
             g.Children.Add(sideBox);
+            Tick(use.Dupes, 7, "use-dupes:" + rule, "Use in Check duplicates.", on => { IgnoreSets.SetUse(_t, rule, uf2, dupes: on); IgnoreUseChanged(false, false); });
         }
         else if (muted && type.Length > 0)
         {
-            foreach (var col in new[] { 4, 5 })
+            foreach (var col in new[] { 4, 5, 7 })
             {
                 var b = new CheckBox { IsChecked = true, IsEnabled = false, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center, MinWidth = 0, Padding = new Avalonia.Thickness(0) };
                 ToolTip.SetTip(b, "Built in: always used");
@@ -571,7 +574,7 @@ public partial class TargetView
             var acts = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 2,
                                         HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
                                         Children = { save, cancel } };
-            Grid.SetColumn(acts, 7);
+            Grid.SetColumn(acts, 8);
             g.Children.Add(acts);
             if (_editError != null)
             {
@@ -581,7 +584,7 @@ public partial class TargetView
                 g.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
                 Grid.SetRow(err, 1);
                 Grid.SetColumn(err, 1);
-                Grid.SetColumnSpan(err, 7);
+                Grid.SetColumnSpan(err, 8);
                 g.Children.Add(err);
             }
         }
@@ -596,7 +599,7 @@ public partial class TargetView
             var acts = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 2,
                                         HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
                                         Children = { edit, rm } };
-            Grid.SetColumn(acts, 7);
+            Grid.SetColumn(acts, 8);
             g.Children.Add(acts);
         }
         else if (muted && type.Length > 0)
@@ -605,7 +608,7 @@ public partial class TargetView
             lockIcon.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center;
             lockIcon.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center;
             ToolTip.SetTip(lockIcon, "Built in: always ignored, can't be removed");
-            Grid.SetColumn(lockIcon, 7);
+            Grid.SetColumn(lockIcon, 8);
             g.Children.Add(lockIcon);
         }
         return row;

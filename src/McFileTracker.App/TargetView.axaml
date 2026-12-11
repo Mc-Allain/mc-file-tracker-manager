@@ -71,6 +71,7 @@
         <StackPanel Orientation="Horizontal" Spacing="2">
           <RadioButton x:Name="TabCompare" Classes="seg" GroupName="tabs" Content="Compare &amp; back up" IsChecked="True" Click="TabClick" ToolTip.Tip="Ctrl+1"/>
           <RadioButton x:Name="TabFind" Classes="seg" GroupName="tabs" Content="Find copies" Click="TabClick" ToolTip.Tip="Ctrl+2"/>
+          <RadioButton x:Name="TabDupes" Classes="seg" GroupName="tabs" Content="Check duplicates" Click="TabClick" ToolTip.Tip="Ctrl+8"/>
           <RadioButton x:Name="TabPairs" Classes="seg" GroupName="tabs" Content="Folder pairs" Click="TabClick" ToolTip.Tip="Ctrl+3"/>
           <RadioButton x:Name="TabRestore" Classes="seg" GroupName="tabs" Content="Restore" Click="TabClick" ToolTip.Tip="Ctrl+4"/>
           <RadioButton x:Name="TabDelete" Classes="seg" GroupName="tabs" Content="Delete queue" Click="TabClick" ToolTip.Tip="Ctrl+5"/>
@@ -321,6 +322,102 @@
             </DataGrid>
             <TextBlock x:Name="FindEmpty" Classes="muted" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="460"
                        Text="Pick Path A and Path B above and press Search (F5)."/>
+          </Grid>
+        </DockPanel>
+
+        <!-- ================= Check duplicates ================= -->
+        <DockPanel x:Name="PanelDupes" IsVisible="False">
+          <Border DockPanel.Dock="Top" Classes="card" Padding="12" Margin="0,0,0,8">
+            <StackPanel Spacing="8">
+              <TextBlock Classes="muted small" TextWrapping="Wrap"
+                         Text="Lists files that are in more than one place. Checking only reads. To clean up, tick copies and add them to the delete queue: one copy of each always stays."/>
+              <Grid ColumnDefinitions="140,*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="6">
+                <TextBlock Text="Check in" VerticalAlignment="Center" Classes="muted"/>
+                <ComboBox Grid.Column="1" x:Name="DupSourceBox" SelectedIndex="0" HorizontalAlignment="Left" Width="320" SelectionChanged="DupSourceChanged">
+                  <ComboBoxItem Content="Inside the target"/>
+                  <ComboBoxItem Content="Custom path (any folder)"/>
+                </ComboBox>
+                <TextBlock Grid.Row="1" x:Name="DupPathLabel" Text="Folder in the target" VerticalAlignment="Center" Classes="muted"/>
+                <TextBox Grid.Row="1" Grid.Column="1" x:Name="DupPath" Classes="mono" Watermark="Folder inside the target (empty = the whole target)"/>
+                <Button Grid.Row="1" Grid.Column="2" Classes="ghost" Content="Browse…" Click="DupBrowse"/>
+              </Grid>
+              <TextBlock x:Name="DupIgnoreText" Classes="muted small" TextWrapping="Wrap"/>
+              <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="14">
+                <RadioButton x:Name="DupByName" GroupName="dupmatch" IsChecked="True" Content="Same name and size (quick)"/>
+                <RadioButton Grid.Column="1" x:Name="DupByContent" GroupName="dupmatch" Content="Same content (reads files: slower)"/>
+                <Button Grid.Column="3" x:Name="DupBtn" Tag="lock" Classes="accent" Content="🔍 Check" Click="DupClick" ToolTip.Tip="F5"/>
+              </Grid>
+            </StackPanel>
+          </Border>
+          <TextBlock DockPanel.Dock="Top" x:Name="DupNote" Classes="muted small" TextWrapping="Wrap" IsVisible="False" Margin="0,0,0,4"/>
+          <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8" Margin="0,0,0,8">
+            <TextBlock x:Name="DupSummary" VerticalAlignment="Center" Classes="muted small" TextWrapping="Wrap"/>
+            <ComboBox Grid.Column="1" x:Name="DupTypeBox" Width="130" SelectionChanged="DupFilterChanged"/>
+            <ComboBox Grid.Column="2" x:Name="DupMinBox" Width="140" SelectedIndex="0" SelectionChanged="DupFilterChanged">
+              <ComboBoxItem Content="Any size"/>
+              <ComboBoxItem Content="1 MB or more"/>
+              <ComboBoxItem Content="10 MB or more"/>
+              <ComboBoxItem Content="100 MB or more"/>
+            </ComboBox>
+            <TextBox Grid.Column="3" x:Name="DupSearch" Width="240" Watermark="Search paths…" TextChanged="DupSearchChanged"/>
+          </Grid>
+          <Border DockPanel.Dock="Bottom" Classes="card" Padding="12,8" Margin="0,8,0,0">
+            <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="8">
+              <StackPanel VerticalAlignment="Center" Spacing="1">
+                <TextBlock x:Name="DupTickedText" FontWeight="SemiBold" Text="Tick the copies to remove"/>
+                <TextBlock x:Name="DupTotals" Classes="small muted" TextWrapping="Wrap" Text="Check first."/>
+              </StackPanel>
+              <ComboBox Grid.Column="1" x:Name="DupKeepBox" Width="200" SelectedIndex="0" SelectionChanged="DupKeepChanged"
+                        ToolTip.Tip="Which copy of each set Tick all but one leaves unticked">
+                <ComboBoxItem Content="Keep the shortest path"/>
+                <ComboBoxItem Content="Keep the newest"/>
+                <ComboBoxItem Content="Keep the oldest"/>
+                <ComboBoxItem Content="Keep the one in a folder…"/>
+              </ComboBox>
+              <Button Grid.Column="2" Classes="ghost small" Content="Tick all but one" Click="DupTickAllButOne" ToolTip.Tip="In every set shown, ticks every copy except the one to keep"/>
+              <Button Grid.Column="3" Classes="ghost small" Content="Untick all" Click="DupUntickAll"/>
+              <Button Grid.Column="4" x:Name="DupQueueBtn" Tag="lock" Classes="dangersolid" Content="Add ticked to delete queue" Click="DupQueueClick"/>
+            </Grid>
+          </Border>
+          <Grid>
+            <DataGrid x:Name="DupGrid" AutoGenerateColumns="False" HorizontalScrollBarVisibility="Auto" CanUserResizeColumns="True" CanUserSortColumns="False"
+                      SelectionMode="Extended" IsReadOnly="False" HeadersVisibility="Column">
+              <DataGrid.ContextMenu>
+                <ContextMenu>
+                  <MenuItem Header="Open (a read-only copy for files in the target)" Click="DupOpenClick"/>
+                  <MenuItem Header="Open in Explorer" Click="DupExplorerClick"/>
+                  <MenuItem Header="Copy path" Click="DupCopyClick"/>
+                  <Separator/>
+                  <MenuItem Header="Add to delete queue" Click="DupQueueSelectedClick" Foreground="{DynamicResource Danger}"/>
+                </ContextMenu>
+              </DataGrid.ContextMenu>
+              <DataGrid.Columns>
+                <DataGridTemplateColumn Header="" Width="36" MinWidth="36" CanUserResize="False">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate>
+                      <CheckBox IsChecked="{Binding IsChecked, Mode=TwoWay}" HorizontalAlignment="Center" MinWidth="0" Padding="0" ToolTip.Tip="Tick to remove this copy (via the delete queue)"/>
+                    </DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTemplateColumn Header="File" Width="520" MinWidth="80">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate><TextBlock Text="{Binding PathText}" ToolTip.Tip="{Binding FullPath}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="8,0"/></DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTemplateColumn Header="Size" Width="95" MinWidth="50">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate><TextBlock Text="{Binding SizeText}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="8,0"/></DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTemplateColumn Header="Modified" Width="150" MinWidth="60">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate><TextBlock Text="{Binding ModifiedText}" Classes="muted" VerticalAlignment="Center" Margin="8,0"/></DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+              </DataGrid.Columns>
+            </DataGrid>
+            <TextBlock x:Name="DupEmpty" Classes="muted" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="460"
+                       Text="Pick where to check above and press Check (F5)."/>
           </Grid>
         </DockPanel>
 

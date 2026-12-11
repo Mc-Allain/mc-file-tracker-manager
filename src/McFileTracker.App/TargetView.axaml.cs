@@ -183,6 +183,8 @@ public partial class TargetView : UserControl, IPage
     {
         PanelCompare.IsVisible = TabCompare.IsChecked == true;
         PanelFind.IsVisible = TabFind.IsChecked == true;
+        PanelDupes.IsVisible = TabDupes.IsChecked == true;
+        if (PanelDupes.IsVisible) { InitDupes(); ShowDupIgnores(); }
         PanelPairs.IsVisible = TabPairs.IsChecked == true;
         PanelDelete.IsVisible = TabDelete.IsChecked == true;
         PanelRestore.IsVisible = TabRestore.IsChecked == true;
@@ -208,16 +210,17 @@ public partial class TargetView : UserControl, IPage
         {
             // while a task runs, only looking around: tabs and the search box, and only with the progress minimized
             if (!_minimized || !ctrl) return false;
-            var vtabs = new[] { TabCompare, TabFind, TabPairs, TabRestore, TabDelete, TabHistory, TabSettings };
-            int vn = e.Key switch { Key.D1 => 1, Key.D2 => 2, Key.D3 => 3, Key.D4 => 4, Key.D5 => 5, Key.D6 => 6, Key.D7 => 7, _ => 0 };
+            var vtabs = new[] { TabCompare, TabFind, TabPairs, TabRestore, TabDelete, TabHistory, TabSettings, TabDupes };
+            int vn = e.Key switch { Key.D1 => 1, Key.D2 => 2, Key.D3 => 3, Key.D4 => 4, Key.D5 => 5, Key.D6 => 6, Key.D7 => 7, Key.D8 => 8, _ => 0 };
             if (vn > 0) { SelectTab(vtabs[vn - 1]); return true; }
             if (e.Key == Key.F) { SelectTab(TabCompare); SearchBox.Focus(); SearchBox.SelectAll(); return true; }
             return false;
         }
         if (ctrl)
         {
-            var tabs = new[] { TabCompare, TabFind, TabPairs, TabRestore, TabDelete, TabHistory, TabSettings };
-            int n = e.Key switch { Key.D1 => 1, Key.D2 => 2, Key.D3 => 3, Key.D4 => 4, Key.D5 => 5, Key.D6 => 6, Key.D7 => 7, _ => 0 };
+            // Check duplicates came later: Ctrl+8, so the other tabs keep their keys
+            var tabs = new[] { TabCompare, TabFind, TabPairs, TabRestore, TabDelete, TabHistory, TabSettings, TabDupes };
+            int n = e.Key switch { Key.D1 => 1, Key.D2 => 2, Key.D3 => 3, Key.D4 => 4, Key.D5 => 5, Key.D6 => 6, Key.D7 => 7, Key.D8 => 8, _ => 0 };
             if (n > 0) { SelectTab(tabs[n - 1]); return true; }
             switch (e.Key)
             {
@@ -231,6 +234,7 @@ public partial class TargetView : UserControl, IPage
         {
             if (TabRestore.IsChecked == true) LoadTree();
             else if (TabFind.IsChecked == true) FindClick(null, new RoutedEventArgs());
+            else if (TabDupes.IsChecked == true) DupClick(null, new RoutedEventArgs());
             else { SelectTab(TabCompare); CompareClick(null, new RoutedEventArgs()); }
             return true;
         }

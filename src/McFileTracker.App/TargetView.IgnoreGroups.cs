@@ -52,7 +52,7 @@ public partial class TargetView
         var rows = new StackPanel();
         Control Row(int? i, IgnoreGroup? g)
         {
-            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions($"{GrpNameW},{GrpRulesW},{IgnUseW},{IgnFindW},{IgnSideW},{IgnActW}"), RowDefinitions = { new RowDefinition(GridLength.Auto) { MinHeight = 32 } } };
+            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions($"{GrpNameW},{GrpRulesW},{IgnUseW},{IgnFindW},{IgnSideW},{IgnDupW},{IgnActW}"), RowDefinitions = { new RowDefinition(GridLength.Auto) { MinHeight = 32 } } };
             TextBlock Cell(string text, int col, params string[] cls)
             {
                 var t = Ui.Text(text, cls);
@@ -70,7 +70,7 @@ public partial class TargetView
             if (g == null)
             {
                 Cell("Group", 0, "small"); Cell("Rules", 1, "small");
-                foreach (var h in new[] { Cell("Compare (Download path)", 2, "small"), Cell("Find copies (Custom)", 3, "small"), Cell("Find side (Custom)", 4, "small") })
+                foreach (var h in new[] { Cell("Compare (Download path)", 2, "small"), Cell("Find copies (Custom)", 3, "small"), Cell("Find side (Custom)", 4, "small"), Cell("Check duplicates", 5, "small") })
                 { h.TextWrapping = Avalonia.Media.TextWrapping.Wrap; h.TextTrimming = Avalonia.Media.TextTrimming.None; h.Margin = new Thickness(10, 4, 6, 4); }
                 border.Bind(Border.BackgroundProperty, border.GetResourceObservable("Panel2"));
                 border.BorderThickness = new Thickness(0, 0, 0, 1);
@@ -100,6 +100,7 @@ public partial class TargetView
             });
             Grid.SetColumn(side, 4);
             grid.Children.Add(side);
+            Tick(g.Dupes, 5, "group-dupes:" + g.Name, "Use in Check duplicates.", on => { g.Dupes = on; IgnoreUseChanged(false, false); LoadIgnoreGroups(); });
             var edit = Ui.Button("✎", "plain small", async (_, _) => await EditIgnoreGroup(g));
             edit.Tag = "group-edit:" + g.Name;
             ToolTip.SetTip(edit, $"Edit {g.Name}");
@@ -107,7 +108,7 @@ public partial class TargetView
             rm.Tag = "group-remove:" + g.Name;
             ToolTip.SetTip(rm, $"Delete {g.Name}");
             var acts = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Children = { edit, rm } };
-            Grid.SetColumn(acts, 5);
+            Grid.SetColumn(acts, 6);
             grid.Children.Add(acts);
             var key = i % 2 == 1 ? "Panel2" : "Panel";
             border.Bind(Border.BackgroundProperty, border.GetResourceObservable(key));
