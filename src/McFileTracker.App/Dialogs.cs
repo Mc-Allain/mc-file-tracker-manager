@@ -11,6 +11,10 @@ namespace McFileTracker.App;
 /// <summary>Small helpers to build UI in code, with the app's classes.</summary>
 public static class Ui
 {
+    /// <summary>Text for a tickbox or radio button label: shown as is (a plain string would lose its "_", which
+    /// marks a keyboard shortcut there, so node_modules would show as "nodemodules").</summary>
+    public static TextBlock Label(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap };
+
     public static TextBlock Text(string text, params string[] classes)
     {
         var t = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap };

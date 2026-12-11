@@ -319,7 +319,7 @@ public partial class MainWindow : Window
             var what = v.Targets == null ? "can't be read"
                 : v.Targets.Count == 0 ? "no targets"
                 : string.Join(", ", v.Targets.Select(t => $"{t.Label} ({Ui.N(t.Records.Count, "pair", "pairs")}, {Ui.N(t.IgnoredFolders.Count + t.IgnoredFiles.Count, "ignore rule", "ignore rules")})"));
-            var rb = new RadioButton { GroupName = "ver", Content = $"{v.Time:ddd d MMM yyyy, h:mm tt}   ·   {what}", Tag = v.Path, IsEnabled = v.Targets != null };
+            var rb = new RadioButton { GroupName = "ver", Content = Ui.Label($"{v.Time:ddd d MMM yyyy, h:mm tt}   ·   {what}"), Tag = v.Path, IsEnabled = v.Targets != null };
             if (firstRb == null && v.Targets != null) { firstRb = rb; rb.IsChecked = true; }
             list.Children.Add(rb);
         }

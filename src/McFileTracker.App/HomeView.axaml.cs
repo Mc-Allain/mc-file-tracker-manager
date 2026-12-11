@@ -242,7 +242,7 @@ public partial class HomeView : UserControl, IPage
         {
             var history = Store.LoadHistory(t.Id);
             var (logCount, logBytes) = TargetTransfer.LogFilesSize(history);
-            var c = new CheckBox { Content = $"{t.Label}   ({(t.Kind == TargetKind.Drive ? "drive" : "folder")} · {Ui.N(t.Records.Count, "folder pair", "folder pairs")} · {Ui.N(t.Presets.Count, "pair group", "pair groups")})", IsChecked = true };
+            var c = new CheckBox { Content = Ui.Label($"{t.Label}   ({(t.Kind == TargetKind.Drive ? "drive" : "folder")} · {Ui.N(t.Records.Count, "folder pair", "folder pairs")} · {Ui.N(t.Presets.Count, "pair group", "pair groups")})"), IsChecked = true };
             var hist = new CheckBox { Content = history.Count > 0 ? $"Include history ({Ui.N(history.Count, "entry", "entries")})" : "Include history (none yet)", IsChecked = false, IsEnabled = history.Count > 0, Tag = "hist" };
             var logs = new CheckBox { Content = logCount > 0 ? $"Include full log files ({Ui.N(logCount, "file", "files")}, {PathUtil.FormatBytes(logBytes)})" : "Include full log files (none on this PC)", IsChecked = false, IsEnabled = false, Tag = "logs" };
             void Sync()
@@ -358,7 +358,7 @@ public partial class HomeView : UserControl, IPage
             var existing = TargetTransfer.FindExisting(Store.Targets, t);
             file.History.TryGetValue(t.Id, out var h);
             var panel = new StackPanel { Spacing = 3 };
-            var c = new CheckBox { Content = $"{t.Label}   ({(t.Kind == TargetKind.Drive ? "drive" : "folder")} · {Ui.N(t.Records.Count, "folder pair", "folder pairs")} · {Ui.N(t.Presets.Count, "pair group", "pair groups")})", IsChecked = true };
+            var c = new CheckBox { Content = Ui.Label($"{t.Label}   ({(t.Kind == TargetKind.Drive ? "drive" : "folder")} · {Ui.N(t.Records.Count, "folder pair", "folder pairs")} · {Ui.N(t.Presets.Count, "pair group", "pair groups")})"), IsChecked = true };
             panel.Children.Add(c);
             var info = new StackPanel { Spacing = 3, Margin = new Thickness(28, 0, 0, 0) };
             var connected = TargetLocator.FindRoot(t, Win.Volumes);

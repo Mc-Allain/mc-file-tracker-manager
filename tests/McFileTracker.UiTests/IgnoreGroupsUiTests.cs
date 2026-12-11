@@ -216,6 +216,49 @@ public class IgnoreGroupsUiTests
             Click(view.FindControl<Button>("CompareBtn")!);
             await Until(() => !view.IsBusy && view.FindControl<DataGrid>("ResultsGrid")!.ItemsSource is Avalonia.Collections.DataGridCollectionView cv2 && !ReferenceEquals(cv2, before), "compare with both");
             Assert.DoesNotContain(CmpLeaves(), r => r.Item.RelPath.StartsWith("node_modules"));
+
+            // ---- the group editor: copy rules from the list, then edit a copy; nothing cascades
+            Tab("TabSettings");
+            Render();
+            Click(view.FindControl<Border>("IgnoreGroupTable")!.GetVisualDescendants().OfType<Button>().Single(b => b.Tag as string == "group-edit:Pictures"));
+            var ed = await WaitDialog("Ignore group: Pictures");
+            CheckBox FromList(string tag) => ed.GetVisualDescendants().OfType<CheckBox>().Single(c => c.Tag as string == tag);
+            FromList("from-list:folder:node_modules").IsChecked = true;
+            FromList("from-list:file:d.txt").IsChecked = true;
+            Click(ed.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "GroupAddFromList"));
+            Render();
+            Assert.Equal(new[] { "node_modules" }, pics.Folders);
+            Assert.Equal(new[] { "*.jpg", "d.txt" }, pics.Files);
+            Assert.Equal("Docs; Photos", IgnoreSets.WithinOf(pics, "node_modules", false)); // copied with its Within
+            Assert.False(FromList("from-list:folder:node_modules").IsEnabled); // now "already in the group"
+
+            // edit the copy (rule and Within) in its row
+            Click(ed.GetVisualDescendants().OfType<Button>().Single(b => b.Tag as string == "group-rule-edit:node_modules"));
+            Render();
+            ed.GetVisualDescendants().OfType<TextBox>().Single(x => x.Name == "GroupEditRule").Text = "node_mods";
+            ed.GetVisualDescendants().OfType<TextBox>().Single(x => x.Name == "GroupEditWithin").Text = "Docs";
+            Click(ed.GetVisualDescendants().OfType<Button>().Single(b => b.Tag as string == "group-rule-save"));
+            Render();
+            Assert.Equal(new[] { "node_mods" }, pics.Folders);
+            Assert.Equal("Docs", IgnoreSets.WithinOf(pics, "node_mods", false));
+            Assert.Equal("", IgnoreSets.WithinOf(pics, "node_modules", false));
+            // a bad edit shows the error and keeps it as it was
+            Click(ed.GetVisualDescendants().OfType<Button>().Single(b => b.Tag as string == "group-rule-edit:d.txt"));
+            Render();
+            ed.GetVisualDescendants().OfType<TextBox>().Single(x => x.Name == "GroupEditRule").Text = "*.jpg"; // already in the group
+            Click(ed.GetVisualDescendants().OfType<Button>().Single(b => b.Tag as string == "group-rule-save"));
+            Render();
+            Assert.Contains(ed.GetVisualDescendants().OfType<Border>(), b => b.Name == "GroupEditErr");
+            Assert.Equal(new[] { "*.jpg", "d.txt" }, pics.Files);
+            if (shots != null) ed.CaptureRenderedFrame()?.Save(Path.Combine(shots, "54-group-edit.png"));
+            Click(ed.GetVisualDescendants().OfType<Button>().Single(b => b.Tag as string == "group-rule-cancel"));
+            Render();
+            Click(DialogButton(ed, "Close"));
+            await Until(() => DialogWindow.Open.Count == 0, "group editor closed");
+            // the originals in Settings are untouched
+            Assert.Contains("node_modules", t.IgnoredFolders);
+            Assert.Equal("Docs; Photos", IgnoreSets.UseOf(t, "node_modules", false).Within);
+            Assert.Contains("d.txt", t.IgnoredFiles);
             win.Close();
         }
         finally

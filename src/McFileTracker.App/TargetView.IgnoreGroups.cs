@@ -105,7 +105,7 @@ public partial class TargetView
     {
         if (_busy) return;
         bool removed = false, added = false;
-        var d = new DialogWindow("Ignore group: " + g.Name, 720);
+        var d = new DialogWindow("Ignore group: " + g.Name, 760);
         d.Body.Children.Add(Ui.Text("Name", "muted"));
         var nameBox = new TextBox { Text = g.Name, Name = "GroupName" };
         d.Body.Children.Add(nameBox);
@@ -114,13 +114,62 @@ public partial class TargetView
         table.Bind(Border.BorderBrushProperty, table.GetResourceObservable("Line"));
         d.Body.Children.Add(new ScrollViewer { MaxHeight = 300, Content = table });
 
+        // the rule being edited in its row (rule and Within become text boxes)
+        (bool File, string Rule)? editing = null;
+        string editRule = "", editWithin = "";
+        string? editErr = null;
+        TextBox? ruleEdit = null, withinEdit = null;
+        Action rebuildList = () => { };
+
+        void StartEdit(bool file, string rule)
+        {
+            editing = (file, rule);
+            editRule = rule;
+            editWithin = IgnoreSets.WithinOf(g, rule, file);
+            editErr = null;
+            Rebuild();
+        }
+
+        void CancelEdit() { editing = null; editErr = null; Rebuild(); }
+
+        void SaveEdit()
+        {
+            if (editing is not { } ed) return;
+            if (ruleEdit != null) editRule = ruleEdit.Text ?? "";
+            if (withinEdit != null) editWithin = withinEdit.Text ?? "";
+            var rule = IgnoreRules.Clean(editRule);
+            var e = IgnoreRules.Validate(rule);
+            if (e != null && ed.File) e = e.Replace("folder", "file");
+            e ??= IgnoreRules.ValidateWithin(editWithin);
+            var list = ed.File ? g.Files : g.Folders;
+            if (e == null && list.Any(x => PathUtil.Cmp.Equals(x, rule) && x != ed.Rule)) e = "That's already in the group.";
+            if (e != null) { editErr = e; Rebuild(); return; }
+            var within = IgnoreRules.CleanWithin(editWithin);
+            bool changed = rule != ed.Rule || within != IgnoreSets.WithinOf(g, ed.Rule, ed.File);
+            if (changed)
+            {
+                int at = list.IndexOf(ed.Rule);
+                if (at < 0) list.Add(rule); else list[at] = rule;
+                IgnoreSets.SetWithin(g, ed.Rule, ed.File, null);
+                IgnoreSets.SetWithin(g, rule, ed.File, within);
+                removed = true; // an edit may bring files back: compare again
+                Store.SaveTargets();
+            }
+            editing = null;
+            editErr = null;
+            Rebuild();
+            rebuildList();
+        }
+
         void Rebuild()
         {
             var rows = new StackPanel();
             int i = 0;
+            ruleEdit = withinEdit = null;
             Control Row(string type, string rule, bool file)
             {
-                var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("64,190,140,260,44"), RowDefinitions = { new RowDefinition(GridLength.Auto) { MinHeight = 30 } } };
+                bool isEditing = editing is { } ed && ed.File == file && ed.Rule == rule;
+                var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("60,170,130,230,72"), RowDefinitions = { new RowDefinition(GridLength.Auto) { MinHeight = 30 } } };
                 int c = 0;
                 var within = IgnoreSets.WithinOf(g, rule, file);
                 foreach (var (text, cls) in new[] { (type, ""), (rule, "mono"), (within.Length > 0 ? within : "(anywhere)", within.Length > 0 ? "mono" : "muted"), (DescribeRule(rule, file, within), "small") })
@@ -130,21 +179,77 @@ public partial class TargetView
                     t.TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis;
                     t.VerticalAlignment = VerticalAlignment.Center;
                     t.Margin = new Thickness(10, 0, 6, 0);
-                    Grid.SetColumn(t, c++);
+                    int col = c++;
+                    if (isEditing && col is 1 or 2) t.IsVisible = false;
+                    if (!isEditing && col == 1)
+                    {
+                        t.Background = Avalonia.Media.Brushes.Transparent; // the whole cell takes the double-click
+                        t.DoubleTapped += (_, _) => StartEdit(file, rule);
+                    }
+                    Grid.SetColumn(t, col);
                     grid.Children.Add(t);
                 }
-                var rm = Ui.Button("✕", "plain small danger", (_, _) =>
+                var acts = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+                if (isEditing)
                 {
-                    (file ? g.Files : g.Folders).Remove(rule);
-                    IgnoreSets.SetWithin(g, rule, file, null);
-                    removed = true;
-                    Store.SaveTargets();
-                    Rebuild();
-                });
-                rm.Tag = "group-rule-remove:" + rule;
-                ToolTip.SetTip(rm, $"Remove {rule} from the group");
-                Grid.SetColumn(rm, 4);
-                grid.Children.Add(rm);
+                    TextBox Box(string text, string name, int col, string watermark)
+                    {
+                        var b = new TextBox { Text = text, Name = name, Margin = new Thickness(4, 3), MinHeight = 26, Watermark = watermark, VerticalContentAlignment = VerticalAlignment.Center };
+                        b.Classes.Add("mono");
+                        b.KeyDown += (_, e) =>
+                        {
+                            if (e.Key == Avalonia.Input.Key.Enter) { e.Handled = true; SaveEdit(); }
+                            else if (e.Key == Avalonia.Input.Key.Escape) { e.Handled = true; CancelEdit(); }
+                        };
+                        Grid.SetColumn(b, col);
+                        grid.Children.Add(b);
+                        return b;
+                    }
+                    ruleEdit = Box(editRule, "GroupEditRule", 1, "");
+                    withinEdit = Box(editWithin, "GroupEditWithin", 2, "(anywhere)");
+                    var re = ruleEdit;
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() => { re.Focus(); re.SelectAll(); });
+                    var save = Ui.Button("✓", "plain small", (_, _) => SaveEdit());
+                    save.Tag = "group-rule-save";
+                    ToolTip.SetTip(save, "Save (Enter)");
+                    var cancel = Ui.Button("↶", "plain small", (_, _) => CancelEdit());
+                    cancel.Tag = "group-rule-cancel";
+                    ToolTip.SetTip(cancel, "Cancel (Esc)");
+                    acts.Children.Add(save);
+                    acts.Children.Add(cancel);
+                    if (editErr != null)
+                    {
+                        grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+                        var er = Ui.Err(editErr);
+                        er.Name = "GroupEditErr";
+                        er.Margin = new Thickness(4, 0, 4, 6);
+                        Grid.SetRow(er, 1);
+                        Grid.SetColumn(er, 1);
+                        Grid.SetColumnSpan(er, 4);
+                        grid.Children.Add(er);
+                    }
+                }
+                else
+                {
+                    var edit = Ui.Button("✎", "plain small", (_, _) => StartEdit(file, rule));
+                    edit.Tag = "group-rule-edit:" + rule;
+                    ToolTip.SetTip(edit, $"Edit {rule} (or double-click it)");
+                    var rm = Ui.Button("✕", "plain small danger", (_, _) =>
+                    {
+                        (file ? g.Files : g.Folders).Remove(rule);
+                        IgnoreSets.SetWithin(g, rule, file, null);
+                        removed = true;
+                        Store.SaveTargets();
+                        Rebuild();
+                        rebuildList();
+                    });
+                    rm.Tag = "group-rule-remove:" + rule;
+                    ToolTip.SetTip(rm, $"Remove {rule} from the group");
+                    acts.Children.Add(edit);
+                    acts.Children.Add(rm);
+                }
+                Grid.SetColumn(acts, 4);
+                grid.Children.Add(acts);
                 var border = new Border { Child = grid };
                 border.Bind(Border.BackgroundProperty, border.GetResourceObservable(i++ % 2 == 1 ? "Panel2" : "Panel"));
                 return border;
@@ -191,6 +296,7 @@ public partial class TargetView
             ruleBox.Text = "";
             withinBox.Text = "";
             Rebuild();
+            rebuildList();
         }
         ruleBox.KeyDown += (_, e) => { if (e.Key == Avalonia.Input.Key.Enter) { e.Handled = true; AddNow(); } };
         var browse = Ui.Button("Browse…", "ghost", async (_, _) =>
@@ -210,6 +316,61 @@ public partial class TargetView
         form.Children.Add(err);
         add.Child = form;
         d.Body.Children.Add(add);
+
+        // copy rules from Settings' own list into the group (copies: nothing cascades either way)
+        var fromList = new Border { Padding = new Thickness(10), CornerRadius = new CornerRadius(8) };
+        fromList.Bind(Border.BackgroundProperty, fromList.GetResourceObservable("Panel2"));
+        var fromPanel = new StackPanel { Spacing = 6 };
+        fromPanel.Children.Add(Ui.Text("+ Add from this target's list", "h"));
+        fromPanel.Children.Add(Ui.Text("Copies of rules from Settings › Ignored folders and files, with their Within. The copies are separate: editing or removing one here doesn't change the list, or the other way round.", "muted", "small"));
+        var picks = new StackPanel { Spacing = 2 };
+        fromPanel.Children.Add(new ScrollViewer { MaxHeight = 180, Content = picks });
+        var copyBtn = Ui.Button("Add ticked", "accent", (_, _) => { });
+        copyBtn.Name = "GroupAddFromList";
+        copyBtn.HorizontalAlignment = HorizontalAlignment.Left;
+        fromPanel.Children.Add(copyBtn);
+        fromList.Child = fromPanel;
+        d.Body.Children.Add(fromList);
+        var choices = new List<(bool File, string Rule, string Within, CheckBox Box)>();
+        rebuildList = () =>
+        {
+            picks.Children.Clear();
+            choices.Clear();
+            foreach (var (file, rule) in _t.IgnoredFolders.Select(r => (false, r)).Concat(_t.IgnoredFiles.Select(r => (true, r))))
+            {
+                var within = IgnoreSets.UseOf(_t, rule, file).Within;
+                bool inGroup = (file ? g.Files : g.Folders).Contains(rule, PathUtil.Cmp);
+                var box = new CheckBox
+                {
+                    Content = Ui.Label($"{(file ? "File" : "Folder")}   {rule}{(within.Length > 0 ? "   (within " + within + ")" : "")}{(inGroup ? "   — already in the group" : "")}"),
+                    IsEnabled = !inGroup,
+                    Tag = "from-list:" + (file ? "file:" : "folder:") + rule,
+                };
+                choices.Add((file, rule, within, box));
+                picks.Children.Add(box);
+            }
+            if (choices.Count == 0) picks.Children.Add(Ui.Text("Settings has no rules of its own yet.", "muted", "small"));
+            copyBtn.IsEnabled = choices.Any(x => x.Box.IsEnabled);
+        };
+        copyBtn.Click += (_, _) =>
+        {
+            int n = 0;
+            foreach (var (file, rule, within, box) in choices.Where(x => x.Box.IsChecked == true && x.Box.IsEnabled))
+            {
+                var list = file ? g.Files : g.Folders;
+                if (list.Contains(rule, PathUtil.Cmp)) continue;
+                list.Add(rule);
+                IgnoreSets.SetWithin(g, rule, file, within);
+                n++;
+            }
+            if (n == 0) { Win.ShowToast("Tick the rules to copy into the group.", error: true); return; }
+            added = true;
+            Store.SaveTargets();
+            Rebuild();
+            rebuildList();
+            Win.ShowToast($"Copied {Ui.N(n, "rule", "rules")} into {g.Name}");
+        };
+        rebuildList();
         d.AddButton("Close", "accent", () => d.Close(), isCancel: true);
         await d.ShowDialog(Win);
 
@@ -255,7 +416,7 @@ public partial class TargetView
         var boxes = new List<(IgnoreGroup G, CheckBox B)>();
         foreach (var g in _t.IgnoreGroups)
         {
-            var b = new CheckBox { Content = $"{g.Name}   ({GroupSummary(g)})", IsChecked = existing?.IgnoreGroupIds.Contains(g.Id) == true, Tag = "link:" + g.Name };
+            var b = new CheckBox { Content = Ui.Label($"{g.Name}   ({GroupSummary(g)})"), IsChecked = existing?.IgnoreGroupIds.Contains(g.Id) == true, Tag = "link:" + g.Name };
             boxes.Add((g, b));
             panel.Children.Add(b);
         }

@@ -58,7 +58,7 @@ public class ImportUiTests
             d = null;
             for (int i = 0; i < 200 && d == null; i++) { Dispatcher.UIThread.RunJobs(); d = DialogWindow.Open.LastOrDefault(); await Task.Delay(10); }
             d!.GetVisualDescendants().OfType<RadioButton>().First(r => (r.Content as string ?? "").StartsWith("Replace")).IsChecked = true;
-            d.GetVisualDescendants().OfType<CheckBox>().First(c => (c.Content as string ?? "").StartsWith("New one")).IsChecked = false;
+            d.GetVisualDescendants().OfType<CheckBox>().First(c => (c.Content as string ?? (c.Content as TextBlock)?.Text ?? "").StartsWith("New one")).IsChecked = false;
             d.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "Import").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await task;
             var replaced = store.Targets.Single(t => t.Id == keepId);
@@ -115,7 +115,7 @@ public class ImportUiTests
             // ---- export dialog: history and logs unticked; logs only once history is ticked; All ticks every row
             Avalonia.LogicalTree.LogicalExtensions.GetLogicalDescendants(home).OfType<Button>().First(b => (b.Content as string ?? "").EndsWith("Export…")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             var ex = await WaitDialog("Export targets");
-            CheckBox Box(DialogWindow d, string start) => d.GetVisualDescendants().OfType<CheckBox>().First(c => (c.Content as string ?? "").StartsWith(start));
+            CheckBox Box(DialogWindow d, string start) => d.GetVisualDescendants().OfType<CheckBox>().First(c => (c.Content as string ?? (c.Content as TextBlock)?.Text ?? "").StartsWith(start));
             var hist = Box(ex, "Include history (2 entries)");
             var logs = Box(ex, "Include full log files (1 file");
             Assert.False(hist.IsChecked == true);

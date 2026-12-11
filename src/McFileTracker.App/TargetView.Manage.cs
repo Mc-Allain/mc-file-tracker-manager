@@ -210,7 +210,7 @@ public partial class TargetView
         var list = new StackPanel { Spacing = 2 };
         foreach (var r in _t.Records)
         {
-            var c = new CheckBox { Content = $"{r.Name}   ({r.PcFolder})", IsChecked = existing?.RecordIds.Contains(r.Id) == true };
+            var c = new CheckBox { Content = Ui.Label($"{r.Name}   ({r.PcFolder})"), IsChecked = existing?.RecordIds.Contains(r.Id) == true };
             boxes.Add((r, c));
             list.Children.Add(c);
         }
@@ -712,11 +712,11 @@ public partial class TargetView
         RadioButton? only = null;
         if (rel != null)
         {
-            only = new RadioButton { GroupName = "fmatch", IsChecked = true, Content = $"This file only:  {rel}   (from {from})" };
+            only = new RadioButton { GroupName = "fmatch", IsChecked = true, Content = Ui.Label($"This file only:  {rel}   (from {from})") };
             d.Body.Children.Add(only);
         }
         else d.Body.Children.Add(Ui.Warn("This file isn't inside the download path, a folder pair's folder or the target, so only its name can be used."));
-        var any = new RadioButton { GroupName = "fmatch", IsChecked = rel == null, Content = $"Every file named  {name}" };
+        var any = new RadioButton { GroupName = "fmatch", IsChecked = rel == null, Content = Ui.Label($"Every file named  {name}") };
         d.Body.Children.Add(any);
         string? result = null;
         d.AddButton("Cancel", "ghost", () => d.Close(), isCancel: true);
