@@ -165,8 +165,12 @@ public partial class TargetView
         {
             foreach (var session in sessions)
             {
-                var opts = new ScanOptions { Rules = RulesFor(session), IgnoreAppFoldersAtRoot = session.TargetSubPath.Length == 0 };
-                var r = await Task.Run(() => Comparer.Compare(session, opts, opts, ct, SetProgressText), ct);
+                // each side's rules know which folder they scan ("Within" counts from there)
+                var rules = RulesFor(session);
+                bool atRoot = session.TargetSubPath.Length == 0;
+                var srcOpts = new ScanOptions { Rules = rules.WithRoot(session.SourceRoot), IgnoreAppFoldersAtRoot = atRoot };
+                var dstOpts = new ScanOptions { Rules = rules.WithRoot(session.TargetCompareRoot), IgnoreAppFoldersAtRoot = atRoot };
+                var r = await Task.Run(() => Comparer.Compare(session, srcOpts, dstOpts, ct, SetProgressText), ct);
                 results.Add(r);
             }
         }

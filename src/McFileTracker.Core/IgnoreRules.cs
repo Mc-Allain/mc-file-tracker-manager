@@ -6,6 +6,9 @@ namespace McFileTracker.Core;
 /// are per target. A rule without a backslash matches a folder with that name anywhere; with a backslash it matches
 /// a path from the compared root; a leading backslash (\Old) means that folder right inside the compared root only.
 /// All may use * and ?.</summary>
+/// <summary>One rule, and the folders it counts within ("Documents; Videos"; empty = from the compared folder).</summary>
+public sealed record IgnoreSpec(string Rule, bool File, string Within = "");
+
 public sealed class IgnoreRules
 {
     /// <summary>Folder names the app writes into a target root (versions and logs).</summary>
@@ -30,29 +33,101 @@ public sealed class IgnoreRules
     readonly List<Regex> _pathRules = new();
     readonly List<Regex> _fileRules = new();
     readonly List<Regex> _filePathRules = new();
+    /// <summary>Rules that only count within certain folders ("Within": Documents; Videos).</summary>
+    readonly List<WithinRule> _within = new();
+    /// <summary>The compared folder's own name: a "Within" folder may be the compared folder itself.</summary>
+    string _rootName = "";
+    /// <summary>Where the scanned folder is inside the compared folder (a restore scans a subfolder).</summary>
+    string _prefix = "";
+
+    enum Kind { Name, Path, TopLevel }
+    sealed record WithinRule(bool File, Kind Kind, Regex Pattern, Regex[][] Parents);
 
     /// <param name="userFolders">the user's folder rules</param>
     /// <param name="userFiles">the user's file rules: a name (notes.txt, *.tmp) matches anywhere; a path
     /// (Projects\notes.txt, or \notes.txt for the top level) is that one file from the compared folder</param>
     public IgnoreRules(IEnumerable<string>? userFolders = null, IEnumerable<string>? userFiles = null)
+        : this((userFolders ?? Array.Empty<string>()).Select(r => new IgnoreSpec(r, false))
+            .Concat((userFiles ?? Array.Empty<string>()).Select(r => new IgnoreSpec(r, true)))) { }
+
+    /// <summary>Rules with an optional "Within" each: the folders they count from (none = the compared folder).</summary>
+    public IgnoreRules(IEnumerable<IgnoreSpec> specs)
     {
         foreach (var f in DefaultFolders) _nameRules.Add(Glob(f));
         foreach (var f in DefaultFiles) _fileRules.Add(Glob(f));
-        foreach (var raw in userFolders ?? Array.Empty<string>())
+        foreach (var spec in specs)
         {
-            var r = Clean(raw);
+            var r = Clean(spec.Rule);
             if (r.Length == 0) continue;
-            if (r[0] == '\\') _pathRules.Add(Glob(r[1..]));
-            else (r.Contains('\\') ? _pathRules : _nameRules).Add(Glob(r));
-        }
-        foreach (var raw in userFiles ?? Array.Empty<string>())
-        {
-            var r = Clean(raw);
-            if (r.Length == 0) continue;
-            if (r[0] == '\\') _filePathRules.Add(Glob(r[1..]));
-            else (r.Contains('\\') ? _filePathRules : _fileRules).Add(Glob(r));
+            var kind = r[0] == '\\' ? Kind.TopLevel : r.Contains('\\') ? Kind.Path : Kind.Name;
+            var pattern = Glob(kind == Kind.TopLevel ? r[1..] : r);
+            var within = ParseWithin(spec.Within);
+            if (within.Count > 0)
+            {
+                _within.Add(new WithinRule(spec.File, kind, pattern,
+                    within.Select(w => w.Split('\\', StringSplitOptions.RemoveEmptyEntries).Select(Glob).ToArray()).ToArray()));
+                continue;
+            }
+            if (spec.File) (kind == Kind.Name ? _fileRules : _filePathRules).Add(pattern);
+            else (kind == Kind.Name ? _nameRules : _pathRules).Add(pattern);
         }
     }
+
+    IgnoreRules(IgnoreRules other, string rootName, string prefix)
+    {
+        _nameRules = other._nameRules; _pathRules = other._pathRules; _fileRules = other._fileRules;
+        _filePathRules = other._filePathRules; _within = other._within;
+        _rootName = rootName; _prefix = prefix;
+    }
+
+    /// <summary>The same rules for a scan of <paramref name="comparedFolder"/> (its name counts for "Within"), or of
+    /// the folder <paramref name="scannedRel"/> inside it.</summary>
+    public IgnoreRules WithRoot(string comparedFolder, string scannedRel = "") =>
+        new(this, Path.GetFileName(PathUtil.Normalize(comparedFolder).TrimEnd('\\')) ?? "", PathUtil.CleanRel(scannedRel));
+
+    /// <summary>"\Documents\; Videos/" → Documents, Videos (the folders a rule counts within).</summary>
+    public static List<string> ParseWithin(string? within) =>
+        (within ?? "").Split(';').Select(w => w.Trim().Replace('/', '\\').Trim('\\').Trim()).Where(w => w.Length > 0).Distinct(PathUtil.Cmp).ToList();
+
+    public static string CleanWithin(string? within) => string.Join("; ", ParseWithin(within));
+
+    /// <summary>Checks a "Within" list: an error, or null when it's fine (empty is fine).</summary>
+    public static string? ValidateWithin(string? within)
+    {
+        foreach (var w in ParseWithin(within))
+        {
+            if (w.Contains(':')) return $"\"{w}\": use a folder name (e.g. Documents) or a path of folder names (e.g. Documents\\Projects), not a full path.";
+            if (w.IndexOfAny(new[] { '<', '>', '"', '|' }) >= 0) return $"\"{w}\" contains characters that can't be in a folder name.";
+        }
+        return null;
+    }
+
+    /// <summary>A Within rule against an item: the compared folder's name, then the folders down to the item. A parent
+    /// must be the compared folder or a folder inside it (never one above it), and the item must be inside the parent.</summary>
+    bool MatchesWithin(WithinRule w, string[] chain)
+    {
+        int n = chain.Length - 1; // the item itself
+        foreach (var parent in w.Parents)
+        {
+            int k = parent.Length;
+            for (int end = k - 1; end < n; end++)
+            {
+                bool ok = true;
+                for (int i = 0; i < k && ok; i++) ok = parent[i].IsMatch(chain[end - k + 1 + i]);
+                if (!ok) continue;
+                bool hit = w.Kind switch
+                {
+                    Kind.Name => w.Pattern.IsMatch(chain[n]),
+                    Kind.TopLevel => n - end == 1 && w.Pattern.IsMatch(chain[n]),
+                    _ => w.Pattern.IsMatch(string.Join('\\', chain, end + 1, n - end)),
+                };
+                if (hit) return true;
+            }
+        }
+        return false;
+    }
+
+    string[] Chain(string fullRel) => new[] { _rootName }.Concat(fullRel.Split('\\', StringSplitOptions.RemoveEmptyEntries)).ToArray();
 
     /// <summary>A rule as typed → as stored: / becomes \, no trailing \, and a leading \ is kept on a single name
     /// (\Old is only "Old" right inside the compared folder, not every folder called Old).</summary>
@@ -88,21 +163,34 @@ public sealed class IgnoreRules
     static Regex Glob(string pattern) =>
         new("^" + Regex.Escape(pattern).Replace(@"\*", ".*").Replace(@"\?", ".") + "$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    /// <param name="relPath">folder path relative to the compared root</param>
+    /// <param name="relPath">folder path relative to the scanned folder</param>
     public bool IgnoreFolder(string relPath)
     {
-        var name = PathUtil.NameOf(relPath);
+        var full = _prefix.Length == 0 ? relPath : PathUtil.JoinRel(_prefix, relPath);
+        var name = PathUtil.NameOf(full);
         foreach (var r in _nameRules) if (r.IsMatch(name)) return true;
-        foreach (var r in _pathRules) if (r.IsMatch(relPath)) return true;
+        foreach (var r in _pathRules) if (r.IsMatch(full)) return true;
+        if (_within.Count > 0)
+        {
+            var chain = Chain(full);
+            foreach (var w in _within) if (!w.File && MatchesWithin(w, chain)) return true;
+        }
         return false;
     }
 
     /// <param name="name">the file's name</param>
-    /// <param name="relPath">its path relative to the compared root, for "this file only" rules</param>
+    /// <param name="relPath">its path relative to the scanned folder, for path and "Within" rules</param>
     public bool IgnoreFile(string name, string? relPath = null)
     {
         foreach (var r in _fileRules) if (r.IsMatch(name)) return true;
-        if (relPath != null) foreach (var r in _filePathRules) if (r.IsMatch(relPath)) return true;
+        if (relPath == null) return false;
+        var full = _prefix.Length == 0 ? relPath : PathUtil.JoinRel(_prefix, relPath);
+        foreach (var r in _filePathRules) if (r.IsMatch(full)) return true;
+        if (_within.Count > 0)
+        {
+            var chain = Chain(full);
+            foreach (var w in _within) if (w.File && MatchesWithin(w, chain)) return true;
+        }
         return false;
     }
 

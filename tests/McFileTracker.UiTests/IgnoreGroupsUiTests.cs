@@ -182,6 +182,40 @@ public class IgnoreGroupsUiTests
             await Until(() => DialogWindow.Open.Count == 0, "group deleted");
             Assert.Empty(photos.IgnoreGroupIds);
             Assert.DoesNotContain(t.IgnoreGroups, g => g.Name == "Dev junk");
+
+            // ---- a rule only within Docs: Docs leaves node_modules out, Photos keeps it
+            var ignoreBox = view.FindControl<TextBox>("IgnoreBox")!;
+            ignoreBox.Text = "node_modules";
+            view.FindControl<TextBox>("IgnoreWithinBox")!.Text = @"\Docs\";
+            Click(view.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "Add" && b.Parent is Grid gr && gr.Children.Contains(ignoreBox)));
+            Render();
+            Assert.Equal("Docs", IgnoreSets.UseOf(t, "node_modules", false).Within);
+            var tableTexts = view.FindControl<Border>("IgnoreTable")!.GetVisualDescendants().OfType<TextBlock>().Select(x => x.Text).ToList();
+            Assert.Contains("Docs", tableTexts);
+            Assert.Contains("every folder with that name, within Docs", tableTexts);
+            Shot("53-within");
+            Tab("TabCompare");
+            Click(view.FindControl<Button>("CompareBtn")!);
+            await Until(() => !view.IsBusy && view.FindControl<DataGrid>("ResultsGrid")!.ItemsSource is Avalonia.Collections.DataGridCollectionView && CmpLeaves().Count > 0, "compare with within");
+            Assert.DoesNotContain(CmpLeaves(), r => r.RecordName == "Docs" && r.Item.RelPath.StartsWith("node_modules"));
+            Assert.Contains(CmpLeaves(), r => r.RecordName == "Photos" && r.Item.RelPath.StartsWith("node_modules"));
+
+            // ---- edit its Within to both pairs: then neither keeps it
+            Tab("TabSettings");
+            Render();
+            Click(view.FindControl<Border>("IgnoreTable")!.GetVisualDescendants().OfType<Button>().Single(b => b.Tag as string == "ignore-edit:node_modules"));
+            Render();
+            var wEdit = view.FindControl<Border>("IgnoreTable")!.GetVisualDescendants().OfType<TextBox>().Single(x => x.Name == "IgnEditWithin");
+            Assert.Equal("Docs", wEdit.Text);
+            wEdit.Text = "Docs; Photos";
+            Click(view.FindControl<Border>("IgnoreTable")!.GetVisualDescendants().OfType<Button>().Single(b => b.Tag as string == "ignore-save"));
+            Render();
+            Assert.Equal("Docs; Photos", IgnoreSets.UseOf(t, "node_modules", false).Within);
+            Tab("TabCompare");
+            var before = view.FindControl<DataGrid>("ResultsGrid")!.ItemsSource;
+            Click(view.FindControl<Button>("CompareBtn")!);
+            await Until(() => !view.IsBusy && view.FindControl<DataGrid>("ResultsGrid")!.ItemsSource is Avalonia.Collections.DataGridCollectionView cv2 && !ReferenceEquals(cv2, before), "compare with both");
+            Assert.DoesNotContain(CmpLeaves(), r => r.Item.RelPath.StartsWith("node_modules"));
             win.Close();
         }
         finally

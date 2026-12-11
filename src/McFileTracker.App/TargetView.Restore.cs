@@ -41,7 +41,7 @@ public partial class TargetView
         if (_root == null) return list;
         var rel = parent?.RelPath ?? "";
         var abs = rel.Length == 0 ? _root : Path.Combine(_root, rel);
-        var rules = Rules;
+        var rules = Rules.WithRoot(_root); // the tree counts from the target root
         try
         {
             var dir = new DirectoryInfo(abs);

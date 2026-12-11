@@ -109,7 +109,7 @@ public partial class TargetView
         d.Body.Children.Add(Ui.Text("Name", "muted"));
         var nameBox = new TextBox { Text = g.Name, Name = "GroupName" };
         d.Body.Children.Add(nameBox);
-        d.Body.Children.Add(Ui.Text("A name (node_modules, *.tmp) matches anywhere; a path with \\ counts from the compared folder (Path A or B in Find copies); a leading \\ means right inside it. * and ? are wildcards.", "muted", "small"));
+        d.Body.Children.Add(Ui.Text("A name (node_modules, *.tmp) matches anywhere; a path with \\ counts from the compared folder (Path A or B in Find copies); a leading \\ means right inside it. * and ? are wildcards. Within (optional) limits a rule to inside those folders, e.g. Documents; Videos.", "muted", "small"));
         var table = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), ClipToBounds = true, HorizontalAlignment = HorizontalAlignment.Left, Name = "GroupRules" };
         table.Bind(Border.BorderBrushProperty, table.GetResourceObservable("Line"));
         d.Body.Children.Add(new ScrollViewer { MaxHeight = 300, Content = table });
@@ -120,9 +120,10 @@ public partial class TargetView
             int i = 0;
             Control Row(string type, string rule, bool file)
             {
-                var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("70,240,300,44"), RowDefinitions = { new RowDefinition(GridLength.Auto) { MinHeight = 30 } } };
+                var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("64,190,140,260,44"), RowDefinitions = { new RowDefinition(GridLength.Auto) { MinHeight = 30 } } };
                 int c = 0;
-                foreach (var (text, cls) in new[] { (type, ""), (rule, "mono"), (DescribeRule(rule, file), "small") })
+                var within = IgnoreSets.WithinOf(g, rule, file);
+                foreach (var (text, cls) in new[] { (type, ""), (rule, "mono"), (within.Length > 0 ? within : "(anywhere)", within.Length > 0 ? "mono" : "muted"), (DescribeRule(rule, file, within), "small") })
                 {
                     var t = Ui.Text(text, cls.Length > 0 ? new[] { cls } : Array.Empty<string>());
                     t.TextWrapping = Avalonia.Media.TextWrapping.NoWrap;
@@ -135,13 +136,14 @@ public partial class TargetView
                 var rm = Ui.Button("✕", "plain small danger", (_, _) =>
                 {
                     (file ? g.Files : g.Folders).Remove(rule);
+                    IgnoreSets.SetWithin(g, rule, file, null);
                     removed = true;
                     Store.SaveTargets();
                     Rebuild();
                 });
                 rm.Tag = "group-rule-remove:" + rule;
                 ToolTip.SetTip(rm, $"Remove {rule} from the group");
-                Grid.SetColumn(rm, 3);
+                Grid.SetColumn(rm, 4);
                 grid.Children.Add(rm);
                 var border = new Border { Child = grid };
                 border.Bind(Border.BackgroundProperty, border.GetResourceObservable(i++ % 2 == 1 ? "Panel2" : "Panel"));
@@ -167,6 +169,8 @@ public partial class TargetView
         form.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { Ui.Text("+ Add", "h"), kindFolder, kindFile } });
         var ruleBox = new TextBox { Watermark = "e.g. node_modules, Projects\\old, *.tmp or \\notes.txt", Name = "GroupRuleBox" };
         ruleBox.Classes.Add("mono");
+        var withinBox = new TextBox { Watermark = "Within (optional): Documents; Videos", Name = "GroupWithinBox", Width = 220 };
+        ToolTip.SetTip(withinBox, "Only inside these folders (the compared folder or folders inside it), separated by ;");
         var err = Ui.Err("");
         err.IsVisible = false;
         void AddNow()
@@ -175,14 +179,17 @@ public partial class TargetView
             var rule = IgnoreRules.Clean(ruleBox.Text);
             var e = IgnoreRules.Validate(rule);
             if (e != null && file) e = e.Replace("folder", "file");
+            e ??= IgnoreRules.ValidateWithin(withinBox.Text);
             if (e == null && (file ? g.Files : g.Folders).Contains(rule, PathUtil.Cmp)) e = "That's already in the group.";
             ((TextBlock)err.Child!).Text = e ?? "";
             err.IsVisible = e != null;
             if (e != null) return;
             (file ? g.Files : g.Folders).Add(rule);
+            IgnoreSets.SetWithin(g, rule, file, withinBox.Text);
             added = true;
             Store.SaveTargets();
             ruleBox.Text = "";
+            withinBox.Text = "";
             Rebuild();
         }
         ruleBox.KeyDown += (_, e) => { if (e.Key == Avalonia.Input.Key.Enter) { e.Handled = true; AddNow(); } };
@@ -194,10 +201,11 @@ public partial class TargetView
         });
         var addBtn = Ui.Button("Add", "accent", (_, _) => AddNow());
         addBtn.Name = "GroupRuleAdd";
-        var r2 = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), ColumnSpacing = 8 };
+        var r2 = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto,Auto"), ColumnSpacing = 8 };
         r2.Children.Add(ruleBox);
-        Grid.SetColumn(browse, 1); r2.Children.Add(browse);
-        Grid.SetColumn(addBtn, 2); r2.Children.Add(addBtn);
+        Grid.SetColumn(withinBox, 1); r2.Children.Add(withinBox);
+        Grid.SetColumn(browse, 2); r2.Children.Add(browse);
+        Grid.SetColumn(addBtn, 3); r2.Children.Add(addBtn);
         form.Children.Add(r2);
         form.Children.Add(err);
         add.Child = form;

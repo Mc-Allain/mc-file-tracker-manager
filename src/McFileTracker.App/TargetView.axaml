@@ -550,7 +550,7 @@
 
         <!-- ================= Settings ================= -->
         <ScrollViewer x:Name="PanelSettings" IsVisible="False">
-          <StackPanel x:Name="SettingsBody" Spacing="12" MaxWidth="900" HorizontalAlignment="Left">
+          <StackPanel x:Name="SettingsBody" Spacing="12" MaxWidth="960" HorizontalAlignment="Left">
             <Border Classes="card" Padding="14">
               <StackPanel Spacing="8">
                 <TextBlock Classes="h" Text="Large video limit"/>
@@ -568,20 +568,24 @@
               <StackPanel Spacing="8">
                 <TextBlock Classes="h" Text="Ignored folders and files"/>
                 <TextBlock Classes="muted" TextWrapping="Wrap"
-                           Text="Left out on both sides. Tick where each rule is used: Compare (comparing, backing up, the Restore tree) and/or Find copies; new rules start with Compare only. A name (e.g. node_modules) matches that folder anywhere; a path with \ (e.g. Projects\old) matches from the compared folder; a leading \ (e.g. \Old) means only that folder right inside the compared folder. * and ? work as wildcards. Tip: right-click a row in the Compare results › Add to ignored folders."/>
-                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                           Text="Left out on both sides. Tick where each rule is used: Compare (comparing, backing up, the Restore tree) and/or Find copies; new rules start with Compare only. A name (e.g. node_modules) matches that folder anywhere; a path with \ (e.g. Projects\old) matches from the compared folder; a leading \ (e.g. \Old) means only that folder right inside the compared folder. * and ? work as wildcards. Within (optional): the rule only counts inside these folders, e.g. Documents; Videos, and then counts from them. They can be the compared folder itself or folders inside it, not folders above it. Tip: right-click a row in the Compare results › Add to ignored folders."/>
+                <Grid ColumnDefinitions="*,220,Auto,Auto" ColumnSpacing="8">
                   <TextBox x:Name="IgnoreBox" Watermark="Folder name or path, e.g. node_modules"/>
-                  <Button Grid.Column="1" Classes="accent" Content="Add" Click="AddIgnoreClick"/>
-                  <Button Grid.Column="2" Classes="ghost" Content="Browse…" Click="BrowseIgnoreClick" ToolTip.Tip="Pick a folder; its name is added"/>
+                  <TextBox Grid.Column="1" x:Name="IgnoreWithinBox" Watermark="Within (optional): Documents; Videos"
+                           ToolTip.Tip="Only inside these folders (the compared folder or folders inside it), separated by ;"/>
+                  <Button Grid.Column="2" Classes="accent" Content="Add" Click="AddIgnoreClick"/>
+                  <Button Grid.Column="3" Classes="ghost" Content="Browse…" Click="BrowseIgnoreClick" ToolTip.Tip="Pick a folder; its name is added"/>
                 </Grid>
                 <Border x:Name="IgnoreErr" Classes="errbox" IsVisible="False"><TextBlock x:Name="IgnoreErrText"/></Border>
                 <TextBlock Classes="h" Text="Files" Margin="0,10,0,0"/>
                 <TextBlock Classes="muted" TextWrapping="Wrap"
                            Text="A name (e.g. notes.txt or *.tmp) matches every file with that name; a path (e.g. Projects\notes.txt, or \notes.txt right inside the compared folder) is that one file, counted from the compared folder. A full path (C:\…) is turned into that, from the download path, a folder pair's folder or the target. Tip: right-click a file in the Compare results › Add file to ignored files."/>
-                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                <Grid ColumnDefinitions="*,220,Auto,Auto" ColumnSpacing="8">
                   <TextBox x:Name="IgnoreFileBox" Watermark="File name or path, e.g. *.tmp or Projects\notes.txt"/>
-                  <Button Grid.Column="1" Classes="accent" Content="Add" Click="AddIgnoreFileClick"/>
-                  <Button Grid.Column="2" Classes="ghost" Content="Browse file…" Click="BrowseIgnoreFileClick" ToolTip.Tip="Pick a file: that file only, or every file with its name"/>
+                  <TextBox Grid.Column="1" x:Name="IgnoreFileWithinBox" Watermark="Within (optional): Documents; Videos"
+                           ToolTip.Tip="Only inside these folders (the compared folder or folders inside it), separated by ;"/>
+                  <Button Grid.Column="2" Classes="accent" Content="Add" Click="AddIgnoreFileClick"/>
+                  <Button Grid.Column="3" Classes="ghost" Content="Browse file…" Click="BrowseIgnoreFileClick" ToolTip.Tip="Pick a file: that file only, or every file with its name"/>
                 </Grid>
                 <Border x:Name="IgnoreFileErr" Classes="errbox" IsVisible="False"><TextBlock x:Name="IgnoreFileErrText"/></Border>
                 <!-- every ignore rule: yours first, then the built-in ones (grey, locked) -->

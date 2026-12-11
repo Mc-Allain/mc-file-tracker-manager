@@ -37,7 +37,7 @@ public sealed class TransferEngine
             }
             else if (Directory.Exists(abs))
             {
-                var scan = Scanner.Scan(abs, new ScanOptions { Rules = rules, IgnoreAppFoldersAtRoot = rel.Length == 0 }, ct);
+                var scan = Scanner.Scan(abs, new ScanOptions { Rules = rules.WithRoot(targetRoot, rel), IgnoreAppFoldersAtRoot = rel.Length == 0 }, ct);
                 foreach (var f in scan.Files.Values)
                 {
                     var full = PathUtil.JoinRel(rel, f.RelPath);

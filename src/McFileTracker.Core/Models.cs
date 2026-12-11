@@ -81,6 +81,8 @@ public sealed class IgnoreUse
 {
     public bool Compare { get; set; } = true;
     public bool Find { get; set; }
+    /// <summary>The folders the rule counts within ("Documents; Videos"); empty = from the compared folder.</summary>
+    public string Within { get; set; } = "";
 }
 
 /// <summary>A named set of folder and file rules (same syntax as the target's own list).</summary>
@@ -94,6 +96,8 @@ public sealed class IgnoreGroup
     public bool Compare { get; set; } = true;
     /// <summary>Used in every Find copies search of the target.</summary>
     public bool Find { get; set; }
+    /// <summary>A rule's "Within" folders (key "folder:rule" or "file:rule").</summary>
+    public Dictionary<string, string> Within { get; set; } = new();
 }
 
 /// <summary>A named set of records that can be compared and backed up together.</summary>

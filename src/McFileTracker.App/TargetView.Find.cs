@@ -583,9 +583,9 @@ public partial class TargetView
                 var found = await Task.Run(() =>
                 {
                     SetProgressText($"Scanning {a}…");
-                    var src = Scanner.Scan(a, new ScanOptions { Rules = rulesA }, ct, n => SetProgressText($"Scanning {a}… {n:N0} files"));
+                    var src = Scanner.Scan(a, new ScanOptions { Rules = rulesA.WithRoot(a) }, ct, n => SetProgressText($"Scanning {a}… {n:N0} files"));
                     SetProgressText($"Scanning {b}…");
-                    var dst = Scanner.Scan(b, new ScanOptions { Rules = rulesB, IgnoreAppFoldersAtRoot = j.BRel.Length == 0 }, ct, n => SetProgressText($"Scanning {b}… {n:N0} files"));
+                    var dst = Scanner.Scan(b, new ScanOptions { Rules = rulesB.WithRoot(b), IgnoreAppFoldersAtRoot = j.BRel.Length == 0 }, ct, n => SetProgressText($"Scanning {b}… {n:N0} files"));
                     return CopyFinder.Find(CopyFinder.QueriesFor(src), dst, content, ct, SetProgressText);
                 }, ct);
                 results.Add((j, b, found));
@@ -759,7 +759,7 @@ public partial class TargetView
             found = await Task.Run(() =>
             {
                 SetProgressText($"Scanning {root}…");
-                var dst = Scanner.Scan(root, new ScanOptions { Rules = rules, IgnoreAppFoldersAtRoot = true }, ct, n => SetProgressText($"Scanning {root}… {n:N0} files"));
+                var dst = Scanner.Scan(root, new ScanOptions { Rules = rules.WithRoot(root), IgnoreAppFoldersAtRoot = true }, ct, n => SetProgressText($"Scanning {root}… {n:N0} files"));
                 return CopyFinder.Find(queries, dst, byContent, ct, SetProgressText);
             }, ct);
         }

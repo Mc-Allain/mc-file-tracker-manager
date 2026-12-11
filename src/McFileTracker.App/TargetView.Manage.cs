@@ -339,13 +339,15 @@ public partial class TargetView
     }
 
     // Settings › Ignored folders and files: one table. Fixed column widths keep each ✕ right next to its rule.
-    const double IgnTypeW = 64, IgnRuleW = 220, IgnMatchW = 290, IgnUseW = 78, IgnFindW = 92, IgnActW = 80;
+    const double IgnTypeW = 60, IgnRuleW = 190, IgnWithinW = 150, IgnMatchW = 250, IgnUseW = 76, IgnFindW = 90, IgnActW = 80;
 
     // the row being edited (only one at a time), what's typed in it, and why it couldn't be saved
     (bool File, string Rule)? _editingIgnore;
     string _editText = "";
     string? _editError;
     TextBox? _editBox;
+    string _editWithin = "";
+    TextBox? _editWithinBox;
 
     void LoadIgnores()
     {
@@ -354,9 +356,9 @@ public partial class TargetView
         // (below the rules: the groups table)
         int i = 0;
         foreach (var rule in _t.IgnoredFolders.ToList())
-            rows.Children.Add(IgnoreRow(i++, "Folder", rule, DescribeRule(rule, file: false), userFile: false));
+            rows.Children.Add(IgnoreRow(i++, "Folder", rule, DescribeRule(rule, file: false, IgnoreSets.UseOf(_t, rule, false).Within), userFile: false));
         foreach (var rule in _t.IgnoredFiles.ToList())
-            rows.Children.Add(IgnoreRow(i++, "File", rule, DescribeRule(rule, file: true), userFile: true));
+            rows.Children.Add(IgnoreRow(i++, "File", rule, DescribeRule(rule, file: true, IgnoreSets.UseOf(_t, rule, true).Within), userFile: true));
         if (i == 0)
             rows.Children.Add(IgnoreRow(i++, "", "None of your own yet", "add folders or files above", muted: true));
         foreach (var f in IgnoreRules.DefaultFolders)
@@ -382,19 +384,22 @@ public partial class TargetView
     }
 
     /// <summary>What a rule matches, in words.</summary>
-    static string DescribeRule(string rule, bool file)
+    static string DescribeRule(string rule, bool file, string within = "")
     {
         var what = file ? "file" : "folder";
         bool wild = rule.IndexOfAny(new[] { '*', '?' }) >= 0;
-        if (rule.StartsWith('\\')) return $"only this {what}, right inside the compared folder";
-        if (rule.Contains('\\')) return wild ? $"only paths like this, from the compared folder" : $"only this {what}, at this path from the compared folder";
-        return wild ? $"every {what} matching that" : $"every {what} with that name";
+        var parents = IgnoreRules.ParseWithin(within);
+        var from = parents.Count == 0 ? "the compared folder" : string.Join(" or ", parents);
+        if (rule.StartsWith('\\')) return $"only this {what}, right inside {from}";
+        if (rule.Contains('\\')) return wild ? $"only paths like this, from {from}" : $"only this {what}, at this path from {from}";
+        var any = wild ? $"every {what} matching that" : $"every {what} with that name";
+        return parents.Count == 0 ? any : $"{any}, within {from}";
     }
 
     /// <summary>A table row: striped, highlighted under the mouse; yours end with ✕, built-in ones with 🔒.</summary>
     Control IgnoreRow(int? index, string type, string rule, string matches, bool header = false, bool muted = false, bool? userFile = null)
     {
-        var g = new Grid { ColumnDefinitions = new ColumnDefinitions($"{IgnTypeW},{IgnRuleW},{IgnMatchW},{IgnUseW},{IgnFindW},{IgnActW}"), RowDefinitions = { new RowDefinition(GridLength.Auto) { MinHeight = 32 } } };
+        var g = new Grid { ColumnDefinitions = new ColumnDefinitions($"{IgnTypeW},{IgnRuleW},{IgnWithinW},{IgnMatchW},{IgnUseW},{IgnFindW},{IgnActW}"), RowDefinitions = { new RowDefinition(GridLength.Auto) { MinHeight = 32 } } };
         bool editing = userFile is bool uf && _editingIgnore is { } ed && ed.File == uf && ed.Rule == rule;
         TextBlock Cell(string text, int col, params string[] cls)
         {
@@ -416,12 +421,14 @@ public partial class TargetView
             c1.Background = Avalonia.Media.Brushes.Transparent; // the whole cell takes the double-click
             c1.DoubleTapped += (_, _) => StartEditIgnore(f1, rule);
         }
-        var c2 = Cell(matches, 2, header ? extra : extra.Append("small").ToArray());
+        var withinText = header ? "Within" : userFile is bool uw ? IgnoreSets.UseOf(_t, rule, uw).Within : "";
+        var cW = Cell(withinText.Length > 0 || header ? withinText : "(anywhere)", 2, header ? extra : withinText.Length > 0 ? extra.Append("mono").ToArray() : new[] { "muted", "small" });
+        var c2 = Cell(matches, 3, header ? extra : extra.Append("small").ToArray());
         if (header)
         {
-            var c3 = Cell("Compare", 3, extra);
-            var c4 = Cell("Find copies", 4, extra);
-            foreach (var c in new[] { c0, c1, c2, c3, c4 }) c.FontWeight = Avalonia.Media.FontWeight.SemiBold;
+            var c3 = Cell("Compare", 4, extra);
+            var c4 = Cell("Find copies", 5, extra);
+            foreach (var c in new[] { c0, c1, cW, c2, c3, c4 }) c.FontWeight = Avalonia.Media.FontWeight.SemiBold;
         }
         else if (userFile is bool uf2)
         {
@@ -436,12 +443,12 @@ public partial class TargetView
                 g.Children.Add(b);
                 return b;
             }
-            Tick(use.Compare, 3, "use-compare:" + rule, "Use in Compare, backup and the Restore tree", on => { IgnoreSets.SetUse(_t, rule, uf2, compare: on); IgnoreUseChanged(true, on); });
-            Tick(use.Find, 4, "use-find:" + rule, "Use in every Find copies search of this target", on => { IgnoreSets.SetUse(_t, rule, uf2, find: on); IgnoreUseChanged(false, false); });
+            Tick(use.Compare, 4, "use-compare:" + rule, "Use in Compare, backup and the Restore tree", on => { IgnoreSets.SetUse(_t, rule, uf2, compare: on); IgnoreUseChanged(true, on); });
+            Tick(use.Find, 5, "use-find:" + rule, "Use in every Find copies search of this target", on => { IgnoreSets.SetUse(_t, rule, uf2, find: on); IgnoreUseChanged(false, false); });
         }
         else if (muted && type.Length > 0)
         {
-            foreach (var col in new[] { 3, 4 })
+            foreach (var col in new[] { 4, 5 })
             {
                 var b = new CheckBox { IsChecked = true, IsEnabled = false, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center, MinWidth = 0, Padding = new Avalonia.Thickness(0) };
                 ToolTip.SetTip(b, "Built in: always used");
@@ -479,6 +486,18 @@ public partial class TargetView
             };
             Grid.SetColumn(box, 1);
             g.Children.Add(box);
+            cW.IsVisible = false;
+            var wbox = new TextBox { Text = _editWithin, Name = "IgnEditWithin", Margin = new Avalonia.Thickness(4, 3), MinHeight = 26, Watermark = "(anywhere)",
+                                     VerticalContentAlignment = Avalonia.Layout.VerticalAlignment.Center };
+            wbox.Classes.Add("mono");
+            _editWithinBox = wbox;
+            wbox.KeyDown += (_, e) =>
+            {
+                if (e.Key == Avalonia.Input.Key.Enter) { e.Handled = true; SaveEditIgnore(); }
+                else if (e.Key == Avalonia.Input.Key.Escape) { e.Handled = true; CancelEditIgnore(); }
+            };
+            Grid.SetColumn(wbox, 2);
+            g.Children.Add(wbox);
             Avalonia.Threading.Dispatcher.UIThread.Post(() => { box.Focus(); box.SelectAll(); });
             var save = Ui.Button("✓", "plain small", (_, _) => SaveEditIgnore());
             save.Tag = "ignore-save";
@@ -489,7 +508,7 @@ public partial class TargetView
             var acts = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 2,
                                         HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
                                         Children = { save, cancel } };
-            Grid.SetColumn(acts, 5);
+            Grid.SetColumn(acts, 6);
             g.Children.Add(acts);
             if (_editError != null)
             {
@@ -499,7 +518,7 @@ public partial class TargetView
                 g.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
                 Grid.SetRow(err, 1);
                 Grid.SetColumn(err, 1);
-                Grid.SetColumnSpan(err, 5);
+                Grid.SetColumnSpan(err, 6);
                 g.Children.Add(err);
             }
         }
@@ -514,7 +533,7 @@ public partial class TargetView
             var acts = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 2,
                                         HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
                                         Children = { edit, rm } };
-            Grid.SetColumn(acts, 5);
+            Grid.SetColumn(acts, 6);
             g.Children.Add(acts);
         }
         else if (muted && type.Length > 0)
@@ -523,7 +542,7 @@ public partial class TargetView
             lockIcon.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center;
             lockIcon.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center;
             ToolTip.SetTip(lockIcon, "Built in: always ignored, can't be removed");
-            Grid.SetColumn(lockIcon, 5);
+            Grid.SetColumn(lockIcon, 6);
             g.Children.Add(lockIcon);
         }
         return row;
@@ -534,6 +553,7 @@ public partial class TargetView
         if (_busy) return;
         _editingIgnore = (file, rule);
         _editText = rule;
+        _editWithin = IgnoreSets.UseOf(_t, rule, file).Within;
         _editError = null;
         LoadIgnores();
     }
@@ -543,6 +563,7 @@ public partial class TargetView
         _editingIgnore = null;
         _editError = null;
         _editBox = null;
+        _editWithinBox = null;
         LoadIgnores();
     }
 
@@ -552,20 +573,25 @@ public partial class TargetView
     {
         if (_editingIgnore is not { } ed || _busy) return;
         if (_editBox != null) _editText = _editBox.Text ?? "";
-        var err = CheckRule(_editText, ed.File, editing: ed.Rule, out var rule, out var from);
+        if (_editWithinBox != null) _editWithin = _editWithinBox.Text ?? "";
+        var err = CheckRule(_editText, ed.File, editing: ed.Rule, out var rule, out var from) ?? IgnoreRules.ValidateWithin(_editWithin);
         if (err != null) { _editError = err; LoadIgnores(); return; }
+        var newWithin = IgnoreRules.CleanWithin(_editWithin);
+        bool withinChanged = newWithin != IgnoreSets.UseOf(_t, ed.Rule, ed.File).Within;
         _editingIgnore = null;
         _editError = null;
         _editBox = null;
-        if (rule == ed.Rule) { LoadIgnores(); return; } // unchanged
+        _editWithinBox = null;
+        if (rule == ed.Rule && !withinChanged) { LoadIgnores(); return; } // unchanged
         var list = ed.File ? _t.IgnoredFiles : _t.IgnoredFolders;
         int at = list.IndexOf(ed.Rule);
         if (at < 0) list.Add(rule); else list[at] = rule;
         IgnoreSets.MoveUse(_t, ed.Rule, rule, ed.File);
+        IgnoreSets.SetUse(_t, rule, ed.File, within: newWithin);
         Store.SaveTargets();
         LoadIgnores();
         IgnoreChanged();
-        Win.ShowToast($"Changed {ed.Rule} → {rule}" + (from != null ? $" (counted from {from})" : ""));
+        Win.ShowToast((rule == ed.Rule ? $"Changed {rule}: within {(newWithin.Length > 0 ? newWithin : "anywhere")}" : $"Changed {ed.Rule} → {rule}") + (from != null ? $" (counted from {from})" : ""));
     }
 
     async Task RemoveIgnore(string rule, bool file)
@@ -615,13 +641,15 @@ public partial class TargetView
 
     void AddIgnore(string raw)
     {
-        var err = CheckRule(raw, file: false, editing: null, out var rule, out _);
+        var err = CheckRule(raw, file: false, editing: null, out var rule, out _) ?? IgnoreRules.ValidateWithin(IgnoreWithinBox.Text);
         IgnoreErr.IsVisible = err != null;
         IgnoreErrText.Text = err ?? "";
         if (err != null) return;
         _t.IgnoredFolders.Add(rule);
+        IgnoreSets.SetUse(_t, rule, false, within: IgnoreWithinBox.Text ?? "");
         Store.SaveTargets();
         IgnoreBox.Text = "";
+        IgnoreWithinBox.Text = "";
         LoadIgnores();
         ApplyAddedIgnores(); // adding only leaves things out: filter the comparison again, no new scan
     }
@@ -640,12 +668,15 @@ public partial class TargetView
     /// <summary>A file rule from the box: a name, a path from the compared folder, or a full path (turned into one).</summary>
     void AddIgnoreFile(string raw)
     {
-        var err = CheckRule(raw, file: true, editing: null, out var rule, out var from);
+        var err = CheckRule(raw, file: true, editing: null, out var rule, out var from) ?? IgnoreRules.ValidateWithin(IgnoreFileWithinBox.Text);
         IgnoreFileErr.IsVisible = err != null;
         IgnoreFileErrText.Text = err ?? "";
         if (err != null) return;
+        var within = IgnoreFileWithinBox.Text ?? "";
+        if (IgnoreRules.ParseWithin(within).Count > 0) IgnoreSets.SetUse(_t, rule, true, within: within); // before it's applied
         AddFileRules(new[] { rule });
         IgnoreFileBox.Text = "";
+        IgnoreFileWithinBox.Text = "";
         if (from != null) Win.ShowToast($"Ignoring {rule} (counted from {from})");
     }
 

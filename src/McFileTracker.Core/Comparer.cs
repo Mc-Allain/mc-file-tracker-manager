@@ -70,8 +70,8 @@ public static class Comparer
 
     /// <summary>The same comparison with more folders ignored, without scanning again: files and folders under an
     /// ignored folder are dropped from both sides and the result is built again.</summary>
-    public static CompareResult Reapply(CompareResult r, IgnoreRules rules) =>
-        Build(r.Session, Without(r.Source, rules), Without(r.Backup, rules), r.FatTimes);
+    public static CompareResult Reapply(CompareResult r, IgnoreRules rules, IgnoreRules? backupRules = null) =>
+        Build(r.Session, Without(r.Source, rules), Without(r.Backup, backupRules ?? rules), r.FatTimes);
 
     static ScanResult Without(ScanResult s, IgnoreRules rules)
     {
