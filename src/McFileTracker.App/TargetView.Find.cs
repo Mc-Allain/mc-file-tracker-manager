@@ -42,11 +42,43 @@ public partial class TargetView
 {
     List<FindRow> _findRows = new();
     bool _findGrouped;
+    readonly PairFilter _findPairs = new();
+    readonly HashSet<string> _findCollapsed = new();
+    bool FindPairShown(FindRow r) => !_findGrouped || _findPairs.Has(r.PairName);
+    HeaderTicks _findTicks = null!;
+    public HeaderTicks FindHeaderTicks => _findTicks;
+    List<FindRow> FindSectionRows(string groupKey) => _findView.Where(r => r.Group == groupKey).ToList();
     bool _refreshingFindSources;
 
     void InitFind()
     {
         FindGrid.SelectionChanged += (_, _) => FindMenuOpening(null, new System.ComponentModel.CancelEventArgs());
+        TrackCollapsedGroups(FindGrid, _findCollapsed);
+        // the tickbox on a pair's section header selects (or unselects) the rows of that pair that are shown,
+        // for the right-click actions (open, copy path, ignore, delete queue)
+        _findTicks = new HeaderTicks
+        {
+            ToolTip = "Select the rows of this folder pair that are shown (for the right-click actions)",
+            State = key =>
+            {
+                var rows = FindSectionRows(key);
+                int on = rows.Count(r => FindGrid.SelectedItems.Contains(r));
+                return on == 0 ? false : on == rows.Count ? true : null;
+            },
+            Enabled = key => FindSectionRows(key).Count > 0,
+            Toggle = key =>
+            {
+                var rows = FindSectionRows(key);
+                bool all = rows.Count > 0 && rows.All(r => FindGrid.SelectedItems.Contains(r));
+                foreach (var r in rows)
+                {
+                    if (all) FindGrid.SelectedItems.Remove(r);
+                    else if (!FindGrid.SelectedItems.Contains(r)) FindGrid.SelectedItems.Add(r);
+                }
+            },
+        };
+        _findTicks.Attach(FindGrid);
+        FindGrid.SelectionChanged += (_, _) => _findTicks.RefreshAll();
         FindA.Text = _t.DownloadPath;
         RefreshFindSources();
     }
@@ -499,11 +531,14 @@ public partial class TargetView
         var took = EndWork();
 
         _findGrouped = o.Kind == "preset";
+        _findPairs.Shown.Clear();
+        _findCollapsed.Clear();
         _findRows = results.SelectMany(r =>
         {
             var header = $"{r.Job.Name}   —   {Counts(r.Found)}" + (Directory.Exists(r.B) ? "" : "   (its folder isn't in the target yet)");
             return r.Found.Select(f => new FindRow { Item = f, BRoot = r.B, PairName = r.Job.Name, Group = header, IgnoreKey = r.Job.Key });
         }).ToList();
+        BuildPairChips(FindPairChips, _findGrouped ? results.Select(r => (r.Job.Name, r.Found.Count)).ToList() : new List<(string, int)>(), _findPairs, RebuildFind, "FindPair");
         RebuildFind();
         var all = results.SelectMany(r => r.Found).ToList();
         var summary = Counts(all);
@@ -533,22 +568,27 @@ public partial class TargetView
             _ => FfElsewhere.IsChecked == true,
         };
         var q = (FindSearch.Text ?? "").Trim();
-        return status && (q.Length == 0 || r.PathText.Contains(q, StringComparison.OrdinalIgnoreCase) || r.Item.Locations.Any(l => l.Contains(q, StringComparison.OrdinalIgnoreCase)));
+        return status && FindPairShown(r) && (q.Length == 0 || r.PathText.Contains(q, StringComparison.OrdinalIgnoreCase) || r.Item.Locations.Any(l => l.Contains(q, StringComparison.OrdinalIgnoreCase)));
     }
 
     void RebuildFind()
     {
+        var anchor = AnchorRow(FindGrid);
         var view = _findRows.Where(FindShown).ToList();
         _findView = view;
         if (_findGrouped)
         {
-            // pair groups: one collapsible section per folder pair
+            // pair groups: one collapsible section per folder pair; collapsed ones stay collapsed
             var cv = new DataGridCollectionView(view);
             cv.GroupDescriptions.Add(new DataGridPathGroupDescription(nameof(FindRow.Group)));
             FindGrid.ItemsSource = cv;
+            RestoreCollapsedGroups(FindGrid, cv, _findCollapsed);
         }
         else FindGrid.ItemsSource = view;
-        int Count(params FindStatus[] st) => _findRows.Count(r => st.Contains(r.Item.Status));
+        KeepInView(FindGrid, anchor, view);
+        _findTicks?.RefreshAll();
+        var pairRows = _findRows.Where(FindPairShown).ToList(); // counts and totals for the folder pairs shown
+        int Count(params FindStatus[] st) => pairRows.Count(r => st.Contains(r.Item.Status));
         FfMissing.Content = $"Not found {Count(FindStatus.NotFound):N0}";
         FfSimilar.Content = $"Similar {Count(FindStatus.Similar):N0}";
         FfElsewhere.Content = $"Found elsewhere {Count(FindStatus.FoundElsewhere, FindStatus.FoundRenamed):N0}";
@@ -556,9 +596,10 @@ public partial class TargetView
         FindEmpty.IsVisible = view.Count == 0;
         if (_findRows.Count > 0 && view.Count == 0)
             FindEmpty.Text = Count(FindStatus.NotFound, FindStatus.Similar) == 0 ? "Every file in Path A is already in Path B ✓" : "Nothing matches the filters.";
-        long missingBytes = _findRows.Where(r => r.Item.Status == FindStatus.NotFound).Sum(r => r.Item.Query.Size);
+        long missingBytes = pairRows.Where(r => r.Item.Status == FindStatus.NotFound).Sum(r => r.Item.Query.Size);
+        string pairsPart = _findGrouped && !_findPairs.All ? $" (in {_findPairs.Shown.Count} of {_findRows.Select(r => r.PairName).Distinct().Count()} folder pairs)" : "";
         FindTotals.Text = _findRows.Count == 0 ? "Search first."
-            : $"{_findRows.Count:N0} files in Path A · not found anywhere in Path B: {Count(FindStatus.NotFound):N0} ({PathUtil.FormatBytes(missingBytes)}) · similar (same name, different size): {Count(FindStatus.Similar):N0} · found in another folder: {Count(FindStatus.FoundElsewhere, FindStatus.FoundRenamed):N0} · same place: {Count(FindStatus.SamePlace):N0}";
+            : $"{pairRows.Count:N0} files in Path A{pairsPart} · not found anywhere in Path B: {Count(FindStatus.NotFound):N0} ({PathUtil.FormatBytes(missingBytes)}) · similar (same name, different size): {Count(FindStatus.Similar):N0} · found in another folder: {Count(FindStatus.FoundElsewhere, FindStatus.FoundRenamed):N0} · same place: {Count(FindStatus.SamePlace):N0}";
     }
 
     /// <summary>The rows shown now (after filters), in order.</summary>

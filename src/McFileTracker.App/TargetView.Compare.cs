@@ -1,5 +1,7 @@
+using System.Collections.ObjectModel;
 using System.Text;
 using Avalonia;
+using Avalonia.Collections;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
@@ -18,6 +20,18 @@ public partial class TargetView
     bool _sortDesc;
     bool _totalsQueued;
     bool _refreshingSources;
+    readonly PairFilter _cmpPairs = new();
+    readonly HashSet<string> _cmpCollapsed = new();
+    /// <summary>The rows in the grid now; expanding a folder inserts into it, so the grid keeps its place.</summary>
+    ObservableCollection<ResultRow> _view = new();
+    bool CmpGrouped => _results.Count > 1;
+    bool PairShown(ResultRow r) => !CmpGrouped || _cmpPairs.Has(r.RecordName);
+    /// <summary>Section header → its folder pair (pair groups).</summary>
+    readonly Dictionary<string, string> _groupPair = new();
+    HeaderTicks _cmpTicks = null!;
+    /// <summary>For tests: the section header tickboxes.</summary>
+    public HeaderTicks CompareHeaderTicks => _cmpTicks;
+    IEnumerable<CompareResult> ShownResults => _results.Where(r => !CmpGrouped || _cmpPairs.Has(r.Session.Name));
 
     long VideoLimitBytes => (long)(_t.VideoLimitMb * 1024 * 1024);
     IgnoreRules Rules => new(_t.IgnoredFolders, _t.IgnoredFiles);
@@ -25,6 +39,16 @@ public partial class TargetView
     void InitCompare()
     {
         ResultsGrid.SelectionChanged += (_, _) => CmpMenuOpening(null, new System.ComponentModel.CancelEventArgs()); // Open … items follow the row
+        TrackCollapsedGroups(ResultsGrid, _cmpCollapsed);
+        // the tickbox on a pair's section header: ticks the files of that pair the filters show; unticks all of its files
+        _cmpTicks = new HeaderTicks
+        {
+            ToolTip = "Tick the files of this folder pair that are shown (untick: all of its files)",
+            State = key => PairTickState(key),
+            Enabled = key => ShownTickable(key).Any(),
+            Toggle = key => TogglePairTicks(key),
+        };
+        _cmpTicks.Attach(ResultsGrid);
         TypeBox.ItemsSource = new[] { "All types" }.Concat(FileTypes.Groups.Select(g => g.Name)).Append("Other").ToList();
         TypeBox.SelectedIndex = 0;
         _sortCol = Store.Settings.SortColumn;
@@ -165,9 +189,16 @@ public partial class TargetView
         foreach (var r in results)
             foreach (var item in r.Items)
                 _rows.Add(new ResultRow(item, r, null, r.Session.Name, VideoLimitBytes, QueueTotals));
-        ResultsGrid.Columns.First(c => c.SortMemberPath == "Record").IsVisible = results.Count > 1;
-        // in the download-path compare nearly the whole backup is "only in backup": hidden until asked for
-        FGone.IsChecked = opt.Kind != "download";
+        // pair groups: one section per folder pair (its name is the section header, so no column for it)
+        ResultsGrid.Columns.First(c => c.SortMemberPath == "Record").IsVisible = false;
+        _cmpPairs.Shown.Clear();
+        _cmpCollapsed.Clear();
+        BuildPairChips(CmpPairChips, results.Select(r => (r.Session.Name, r.Items.Sum(i => i.FileCount))).ToList(), _cmpPairs, RebuildView, "CmpPair");
+        // every comparison starts with New and Modified only; Unchanged and Only in backup are there to turn on
+        FNew.IsChecked = true;
+        FMod.IsChecked = true;
+        FSame.IsChecked = false;
+        FGone.IsChecked = false;
         ShowCompareInfo();
         RebuildView();
         UpdateButtons();
@@ -204,6 +235,7 @@ public partial class TargetView
         _results.Clear();
         _rows.Clear();
         _currentSource = null;
+        CmpPairChips.IsVisible = false;
         CompareInfo.Text = "";
         CompareWarn.IsVisible = false;
         GridEmptyTitle.Text = "Nothing compared yet";
@@ -263,24 +295,86 @@ public partial class TargetView
         return _sortDesc ? rows.OrderByDescending(key, cmp) : rows.OrderBy(key, cmp);
     }
 
+    /// <summary>The children of a folder row that pass the filters (all of them when the folder itself matches the search).</summary>
+    List<ResultRow>? VisibleChildren(ResultRow row, string? type, string search)
+    {
+        var kids = row.Children.Where(c => LeafMatches(c, type, search)).ToList();
+        bool selfMatch = search.Length > 0 && row.Item.RelPath.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0 && type == null;
+        if (kids.Count == 0 && !selfMatch) return null;
+        return Sorted(selfMatch ? row.Children : kids).ToList();
+    }
+
+    /// <summary>Pair groups: each row's section header, with the pair's counts.</summary>
+    void AssignGroups()
+    {
+        if (!CmpGrouped) return;
+        var headers = _results.ToDictionary(r => r, r =>
+            $"{r.Session.Name}   —   New {r.Count(ItemStatus.New) + r.Count(ItemStatus.NewFolder):N0} · Modified {r.Count(ItemStatus.Modified):N0} · "
+            + $"Unchanged {r.Count(ItemStatus.Unchanged):N0} · Only in backup {r.Count(ItemStatus.OnlyInBackup) + r.Count(ItemStatus.OnlyInBackupFolder):N0}");
+        _groupPair.Clear();
+        foreach (var (r, h) in headers) _groupPair[h] = r.Session.Name;
+        foreach (var row in _rows)
+        {
+            row.Group = headers[row.Result];
+            foreach (var c in row.Children) c.Group = row.Group;
+        }
+    }
+
+    /// <summary>The files of a pair section that the filters show and that can be backed up.</summary>
+    List<ResultRow> ShownTickable(string groupKey)
+    {
+        if (!_groupPair.TryGetValue(groupKey, out var pair)) return new();
+        var (type, search) = Filters();
+        return _rows.Where(r => r.CanCheck && r.RecordName == pair && StatusShown(r.Item.Status))
+            .SelectMany(r => r.HasChildren ? r.Children.Where(c => LeafMatches(c, type, search)) : LeafMatches(r, type, search) ? new[] { r } : Array.Empty<ResultRow>())
+            .ToList();
+    }
+
+    bool? PairTickState(string groupKey)
+    {
+        var shown = ShownTickable(groupKey);
+        int on = shown.Count(l => l.IsChecked == true);
+        return on == 0 ? false : on == shown.Count ? true : null;
+    }
+
+    void TogglePairTicks(string groupKey)
+    {
+        if (!_groupPair.TryGetValue(groupKey, out var pair)) return;
+        if (PairTickState(groupKey) == true)
+            foreach (var r in _rows.Where(r => r.CanCheck && r.RecordName == pair)) r.IsChecked = false; // untick: all of the pair's files
+        else
+            foreach (var l in ShownTickable(groupKey)) l.IsChecked = true;
+        UpdateTotals();
+    }
+
     void RebuildView()
     {
+        var anchor = AnchorRow(ResultsGrid);
+        AssignGroups();
         var (type, search) = Filters();
         var view = new List<ResultRow>();
         foreach (var row in Sorted(_rows))
         {
-            if (!StatusShown(row.Item.Status)) continue;
+            if (!StatusShown(row.Item.Status) || !PairShown(row)) continue;
             if (row.HasChildren)
             {
-                var kids = row.Children.Where(c => LeafMatches(c, type, search)).ToList();
-                bool selfMatch = search.Length > 0 && row.Item.RelPath.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0 && type == null;
-                if (kids.Count == 0 && !selfMatch) continue;
+                var kids = VisibleChildren(row, type, search);
+                if (kids == null) continue;
                 view.Add(row);
-                if (row.IsExpanded) view.AddRange(Sorted(selfMatch ? row.Children : kids));
+                if (row.IsExpanded) view.AddRange(kids);
             }
             else if (LeafMatches(row, type, search)) view.Add(row);
         }
-        ResultsGrid.ItemsSource = view;
+        _view = new ObservableCollection<ResultRow>(view);
+        if (CmpGrouped)
+        {
+            var cv = new DataGridCollectionView(_view);
+            cv.GroupDescriptions.Add(new DataGridPathGroupDescription(nameof(ResultRow.Group)));
+            ResultsGrid.ItemsSource = cv;
+            RestoreCollapsedGroups(ResultsGrid, cv, _cmpCollapsed);
+        }
+        else ResultsGrid.ItemsSource = _view;
+        KeepInView(ResultsGrid, anchor, view);
         GridEmpty.IsVisible = view.Count == 0;
         if (view.Count == 0 && _results.Count > 0)
         {
@@ -313,13 +407,23 @@ public partial class TargetView
         }
     }
 
+    /// <summary>Opens or closes a folder row in place: its rows are inserted or removed, the rest of the list stays put,
+    /// so the grid doesn't jump back to the top.</summary>
     void ExpandClick(object? s, RoutedEventArgs e)
     {
         if ((s as Control)?.DataContext is not ResultRow row) return;
+        int at = _view.IndexOf(row);
         row.IsExpanded = !row.IsExpanded;
-        RebuildView();
+        if (at < 0) { RebuildView(); return; }
+        // drop any of its rows already shown, then add them back when opening
+        for (int i = _view.Count - 1; i > at; i--) if (_view[i].Parent == row) _view.RemoveAt(i);
+        if (row.IsExpanded)
+        {
+            var (type, search) = Filters();
+            var kids = VisibleChildren(row, type, search) ?? new();
+            for (int i = 0; i < kids.Count; i++) _view.Insert(at + 1 + i, kids[i]);
+        }
         ResultsGrid.SelectedItem = row;
-        ResultsGrid.ScrollIntoView(row, null);
     }
 
     void CtxExpandAll(object? s, RoutedEventArgs e) { foreach (var r in _rows.Where(r => r.HasChildren)) r.IsExpanded = true; RebuildView(); }
@@ -360,7 +464,7 @@ public partial class TargetView
     void TickAllClick(object? s, RoutedEventArgs e)
     {
         var (type, search) = Filters();
-        foreach (var r in _rows.Where(r => r.CanCheck && StatusShown(r.Item.Status)))
+        foreach (var r in _rows.Where(r => r.CanCheck && StatusShown(r.Item.Status) && PairShown(r)))
         {
             if (r.HasChildren) foreach (var c in r.Children.Where(c => LeafMatches(c, type, search))) c.IsChecked = true;
             else if (LeafMatches(r, type, search)) r.IsChecked = true;
@@ -381,16 +485,20 @@ public partial class TargetView
         Dispatcher.UIThread.Post(() => { _totalsQueued = false; UpdateTotals(); }, DispatcherPriority.Background);
     }
 
-    IEnumerable<ResultRow> TickedLeaves => _rows.Where(r => r.CanCheck).SelectMany(r => r.Leaves).Where(l => l.IsChecked == true);
+    /// <summary>What Back up copies: the ticked files, in the folder pairs shown (pair groups).</summary>
+    IEnumerable<ResultRow> TickedLeaves => _rows.Where(r => r.CanCheck && PairShown(r)).SelectMany(r => r.Leaves).Where(l => l.IsChecked == true);
+    /// <summary>Ticked files in folder pairs that are filtered out: kept ticked, but not backed up.</summary>
+    int HiddenTicked => CmpGrouped && !_cmpPairs.All ? _rows.Where(r => r.CanCheck && !PairShown(r)).SelectMany(r => r.Leaves).Count(l => l.IsChecked == true) : 0;
 
     void UpdateTotals()
     {
-        int nNew = _results.Sum(r => r.Count(ItemStatus.New) + r.Count(ItemStatus.NewFolder));
-        long bNew = _results.Sum(r => r.Bytes(ItemStatus.New) + r.Bytes(ItemStatus.NewFolder));
-        int nMod = _results.Sum(r => r.Count(ItemStatus.Modified));
-        long bMod = _results.Sum(r => r.Bytes(ItemStatus.Modified));
-        int nSame = _results.Sum(r => r.Count(ItemStatus.Unchanged));
-        int nGone = _results.Sum(r => r.Count(ItemStatus.OnlyInBackup) + r.Count(ItemStatus.OnlyInBackupFolder));
+        var shown = ShownResults.ToList();
+        int nNew = shown.Sum(r => r.Count(ItemStatus.New) + r.Count(ItemStatus.NewFolder));
+        long bNew = shown.Sum(r => r.Bytes(ItemStatus.New) + r.Bytes(ItemStatus.NewFolder));
+        int nMod = shown.Sum(r => r.Count(ItemStatus.Modified));
+        long bMod = shown.Sum(r => r.Bytes(ItemStatus.Modified));
+        int nSame = shown.Sum(r => r.Count(ItemStatus.Unchanged));
+        int nGone = shown.Sum(r => r.Count(ItemStatus.OnlyInBackup) + r.Count(ItemStatus.OnlyInBackupFolder));
         FNew.Content = $"New {nNew:N0}";
         FMod.Content = $"Modified {nMod:N0}";
         FSame.Content = $"Unchanged {nSame:N0}";
@@ -402,9 +510,13 @@ public partial class TargetView
             return;
         }
         var ticked = TickedLeaves.ToList();
-        SelectedText.Text = $"Ticked: {Ui.N(ticked.Count, "file", "files")} · {PathUtil.FormatBytes(ticked.Sum(t => t.Item.Size))}";
+        int hidden = HiddenTicked;
+        string pairsPart = CmpGrouped && !_cmpPairs.All ? $" ({shown.Count} of {_results.Count} pairs)" : "";
+        SelectedText.Text = $"Ticked: {Ui.N(ticked.Count, "file", "files")} · {PathUtil.FormatBytes(ticked.Sum(t => t.Item.Size))}{pairsPart}"
+            + (hidden > 0 ? $" · {hidden:N0} more ticked in hidden pairs (not backed up)" : "");
         TotalsText.Text = $"New {nNew:N0} ({PathUtil.FormatBytes(bNew)}) · Modified {nMod:N0} ({PathUtil.FormatBytes(bMod)}) · Unchanged {nSame:N0} · Only in backup {nGone:N0}{(FGone.IsChecked == true ? "" : " (hidden)")}";
-        BackupBtn.Content = ticked.Count > 0 ? "Back up " + Ui.N(ticked.Count, "file", "files") + "…" : "Back up ticked…";
+        BackupBtn.Content = ticked.Count > 0 ? "Back up " + Ui.N(ticked.Count, "file", "files") + pairsPart + "…" : "Back up ticked…";
+        _cmpTicks?.RefreshAll();
     }
 
     // ---------- export ----------
@@ -425,7 +537,7 @@ public partial class TargetView
         static string Q(string v) => "\"" + v.Replace("\"", "\"\"") + "\"";
         var sb = new StringBuilder();
         sb.AppendLine("Status,Folder pair,Path,Size (bytes),PC modified,Backup modified,Ticked,Note");
-        foreach (var row in Sorted(_rows).Where(r => StatusShown(r.Item.Status)))
+        foreach (var row in Sorted(_rows).Where(r => StatusShown(r.Item.Status) && PairShown(r)))
             foreach (var leaf in row.Leaves.Where(l => LeafMatches(l, type, search)))
                 sb.AppendLine(string.Join(",", Q(leaf.StatusText), Q(leaf.RecordName), Q(leaf.Item.RelPath), leaf.Item.Size, Q(leaf.PcDate), Q(leaf.BackupDate),
                     leaf.CanCheck ? (leaf.IsChecked == true ? "yes" : "no") : "", Q(leaf.Note)));
@@ -458,6 +570,13 @@ public partial class TargetView
 
         var d = new DialogWindow("Back up to " + _t.Label, 680);
         d.Body.Children.Add(Ui.Text($"• Copy {newOnes.Count:N0} new files ({PathUtil.FormatBytes(newOnes.Sum(r => r.Item.Size))})"));
+        if (CmpGrouped)
+        {
+            // pair groups: what each folder pair contributes (only the pairs shown)
+            var byPair = ticked.GroupBy(r => r.RecordName).Select(g => $"   {g.Key}: {Ui.N(g.Count(), "file", "files")} ({PathUtil.FormatBytes(g.Sum(r => r.Item.Size))})");
+            d.Body.Children.Add(Ui.Text((_cmpPairs.All ? "By folder pair:\n" : $"Only the folder pairs shown ({ShownResults.Count()} of {_results.Count}):\n") + string.Join("\n", byPair), "small"));
+            if (HiddenTicked > 0) d.Body.Children.Add(Ui.Text($"{HiddenTicked:N0} files ticked in hidden folder pairs are not backed up.", "muted", "small"));
+        }
         if (updates.Count > 0) d.Body.Children.Add(Ui.Text($"• Update {updates.Count:N0} changed files ({PathUtil.FormatBytes(updates.Sum(r => r.Item.Size))}). Their old versions are kept in {IgnoreRules.VersionsFolder}\\ in the target."));
         d.Body.Children.Add(Ui.Text($"• Space needed: {PathUtil.FormatBytes(need)} · free now: {PathUtil.FormatBytes(vol?.FreeBytes ?? 0)}", "muted"));
         if (after < 0)

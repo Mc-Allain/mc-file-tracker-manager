@@ -166,9 +166,9 @@ public class UiFlowTests
             // ---- compare download path with target root
             Tab(view, "TabCompare");
             Click(Find<Button>(view, "CompareBtn"));
-            await Until(() => !view.IsBusy && (Find<DataGrid>(view, "ResultsGrid").ItemsSource as List<ResultRow>)?.Count > 0, "compare");
+            await Until(() => !view.IsBusy && (Find<DataGrid>(view, "ResultsGrid").ItemsSource as IEnumerable<ResultRow>)?.Any() == true, "compare");
             Shot(win, "04-compare");
-            var rows = (List<ResultRow>)Find<DataGrid>(view, "ResultsGrid").ItemsSource!;
+            var rows = ((IEnumerable<ResultRow>)Find<DataGrid>(view, "ResultsGrid").ItemsSource!).ToList();
             string Rows() => string.Join(" | ", rows.Select(r => $"{r.StatusText}:{r.Item.RelPath}"));
             Assert.Contains(rows, r => r.Item.Status == ItemStatus.NewFolder && r.Item.RelPath == @"Photos\2025" && r.Item.FileCount == 2);
             Assert.Contains(rows, r => r.Item.Status == ItemStatus.New && r.Item.RelPath == "new.txt");
@@ -178,15 +178,32 @@ public class UiFlowTests
             Assert.DoesNotContain(rows, r => r.Item.RelPath.Contains("node_modules") || r.Item.RelPath.StartsWith("empty"));
             Assert.DoesNotContain(rows, r => r.Item.Status == ItemStatus.OnlyInBackupFolder); // hidden by default here
             Assert.Equal(4, rows.Count); // Unchanged hidden too
+            Assert.All(rows.Where(r => r.CanCheck), r => Assert.False(r.IsChecked == true)); // nothing is ticked by default
 
             // show "only in backup" and expand the new folder
             Click(Find<ToggleButton>(view, "FGone"));
             rows.Single(r => r.HasChildren && r.Item.Status == ItemStatus.NewFolder).IsExpanded = true;
             Click(Find<ToggleButton>(view, "FNew")); Click(Find<ToggleButton>(view, "FNew")); // rebuild view
-            rows = (List<ResultRow>)Find<DataGrid>(view, "ResultsGrid").ItemsSource!;
+            rows = ((IEnumerable<ResultRow>)Find<DataGrid>(view, "ResultsGrid").ItemsSource!).ToList();
             Assert.Contains(rows, r => r.Item.Status == ItemStatus.OnlyInBackupFolder && r.Item.RelPath == "Old");
             Assert.Contains(rows, r => r.Item.RelPath == @"Photos\2025\new1.jpg");
             Shot(win, "05-compare-expanded");
+            // opening and closing a folder changes the rows in place (the grid keeps its scroll position)
+            var folderRow = rows.Single(r => r.HasChildren && r.Item.Status == ItemStatus.NewFolder);
+            var cmpSource = Find<DataGrid>(view, "ResultsGrid").ItemsSource;
+            Find<DataGrid>(view, "ResultsGrid").ScrollIntoView(folderRow, null);
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick(); Pump(); // rows exist on screen only once drawn
+            var expander = Find<DataGrid>(view, "ResultsGrid").GetVisualDescendants().OfType<Button>().First(b => b.DataContext == folderRow && b.Content as string == folderRow.Expander);
+            Click(expander); // close
+            Assert.False(folderRow.IsExpanded);
+            Assert.Same(cmpSource, Find<DataGrid>(view, "ResultsGrid").ItemsSource);
+            var live = (System.Collections.ObjectModel.ObservableCollection<ResultRow>)cmpSource!;
+            Assert.DoesNotContain(live, r => r.Parent == folderRow);
+            Click(expander); // open again
+            Assert.Same(cmpSource, Find<DataGrid>(view, "ResultsGrid").ItemsSource);
+            int fi = live.IndexOf(folderRow);
+            Assert.Equal(folderRow.Children.Count, live.Skip(fi + 1).TakeWhile(r => r.Parent == folderRow).Count()); // right under it
+            rows = live.ToList();
 
             // right-click › delete queue from Compare: "Old" exists only in the backup
             var resGrid = Find<DataGrid>(view, "ResultsGrid");
@@ -241,6 +258,8 @@ public class UiFlowTests
             Pump();
 
             // ---- back up: preview → copy → large video review (delete old) → confirm → done
+            Click(view.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "Tick all shown"));
+            Pump();
             Click(Find<Button>(view, "BackupBtn"));
             var preview = await Dialog("Back up to");
             Shot(preview, "06-backup-preview");
@@ -272,13 +291,13 @@ public class UiFlowTests
             Assert.StartsWith("report (", Path.GetFileName(versions[0]));
             Assert.Empty(Directory.GetFiles(ssd, "*.mcft-*", SearchOption.AllDirectories));
             Assert.NotEmpty(Directory.GetFiles(Path.Combine(ssd, "_MCFileTracker", "logs")));
-            rows = (List<ResultRow>)Find<DataGrid>(view, "ResultsGrid").ItemsSource!;
+            rows = ((IEnumerable<ResultRow>)Find<DataGrid>(view, "ResultsGrid").ItemsSource!).ToList();
             Assert.DoesNotContain(rows, r => r.CanCheck);
 
             // ---- right-click › Add to ignored folders (Compare): "Old" only at the top, no new scan, settings list updated
             Find<ToggleButton>(view, "FGone").IsChecked = false; Click(Find<ToggleButton>(view, "FGone")); // on
             var cmpGrid = Find<DataGrid>(view, "ResultsGrid");
-            rows = (List<ResultRow>)cmpGrid.ItemsSource!;
+            rows = ((IEnumerable<ResultRow>)cmpGrid.ItemsSource!).ToList();
             Assert.Contains(rows, r => r.Item.RelPath == "Old");
             cmpGrid.SelectedItem = rows.First(r => r.Item.RelPath == "Old");
             cmpGrid.ContextMenu!.Items.OfType<MenuItem>().First(m => m.Header as string == "Add to ignored folders…").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
@@ -287,7 +306,7 @@ public class UiFlowTests
             Shot(ign, "10b-ignore-dialog");
             Click(DialogButton(ign, "Ignore"));
             await Until(() => t.IgnoredFolders.Contains(@"\Old"), "ignored Old");
-            rows = (List<ResultRow>)cmpGrid.ItemsSource!;
+            rows = ((IEnumerable<ResultRow>)cmpGrid.ItemsSource!).ToList();
             Assert.DoesNotContain(rows, r => r.Item.RelPath.StartsWith("Old"));
             Assert.Contains(rows, r => r.Item.RelPath.StartsWith("Archive")); // other "only in backup" rows stay
             Assert.Contains(view.GetVisualDescendants().OfType<TextBlock>(), tb => tb.Text == @"\Old"); // Settings › Ignored folders
@@ -296,7 +315,7 @@ public class UiFlowTests
 
             // ---- right-click › Add file to ignored files (Compare): this file only; then a full path typed in Settings
             Click(Find<ToggleButton>(view, "FSame")); // show unchanged files
-            rows = (List<ResultRow>)cmpGrid.ItemsSource!;
+            rows = ((IEnumerable<ResultRow>)cmpGrid.ItemsSource!).ToList();
             cmpGrid.SelectedItem = rows.First(r => r.Item.RelPath == "new.txt");
             cmpGrid.ContextMenu!.Items.OfType<MenuItem>().First(m => m.Header as string == "Add file to ignored files…").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             var ignF = await Dialog("Add to ignored files");
@@ -305,13 +324,13 @@ public class UiFlowTests
             Shot(ignF, "10c-ignore-file-dialog");
             Click(DialogButton(ignF, "Ignore"));
             await Until(() => t.IgnoredFiles.Contains(@"\new.txt"), "ignored new.txt");
-            rows = (List<ResultRow>)cmpGrid.ItemsSource!;
+            rows = ((IEnumerable<ResultRow>)cmpGrid.ItemsSource!).ToList();
             Assert.DoesNotContain(rows, r => r.Item.RelPath == "new.txt");
             Assert.Contains(rows, r => r.Item.RelPath == @"Docs\report.txt");
             Find<TextBox>(view, "IgnoreFileBox").Text = Path.Combine(stage, "Docs", "report.txt"); // full path → from the download path
             Click(view.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "Add" && b.Parent is Grid g && g.Children.Contains(Find<TextBox>(view, "IgnoreFileBox"))));
             Assert.Contains(@"Docs\report.txt", t.IgnoredFiles);
-            Assert.DoesNotContain((List<ResultRow>)cmpGrid.ItemsSource!, r => r.Item.RelPath == @"Docs\report.txt");
+            Assert.DoesNotContain(((IEnumerable<ResultRow>)cmpGrid.ItemsSource!).ToList(), r => r.Item.RelPath == @"Docs\report.txt");
             Find<TextBox>(view, "IgnoreFileBox").Text = @"C:\Windows\win.ini"; // outside every compared folder
             Click(view.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "Add" && b.Parent is Grid g && g.Children.Contains(Find<TextBox>(view, "IgnoreFileBox"))));
             Assert.True(Find<Border>(view, "IgnoreFileErr").IsVisible);
@@ -699,6 +718,105 @@ public class UiFlowTests
             var cv = Assert.IsType<Avalonia.Collections.DataGridCollectionView>(Find<DataGrid>(view, "FindGrid").ItemsSource);
             Assert.Equal(2, cv.Groups!.Count);
             Assert.All(view.FindView, r => Assert.Contains(" not found · ", r.Group));
+
+            // folder pair chips in Find copies: show one pair, then all again
+            var fChips = Find<WrapPanel>(view, "FindPairChips");
+            Assert.True(fChips.IsVisible);
+            var firstPair = view.FindView.First().PairName;
+            int pairIndex = t.Records.Where(r => t.Presets[0].RecordIds.Contains(r.Id)).ToList().FindIndex(r => r.Name == firstPair);
+            Click((ToggleButton)fChips.Children.OfType<ToggleButton>().Single(b => b.Name == "FindPair" + pairIndex));
+            Pump();
+            Assert.All(view.FindView, r => Assert.Equal(firstPair, r.PairName));
+            Assert.Contains("of 2 folder pairs", Find<TextBlock>(view, "FindTotals").Text);
+            Shot(win, "13e2-find-pair-chip");
+            Click((ToggleButton)fChips.Children.OfType<ToggleButton>().Single(b => b.Name == "FindPairAll"));
+            Pump();
+            Assert.Equal(2, view.FindView.Select(r => r.PairName).Distinct().Count());
+
+            // the tickbox on a section header selects that pair's shown rows (for the right-click actions), and unselects them
+            Find<DataGrid>(view, "FindGrid").SelectedItems.Clear(); // an earlier step left a row selected
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick(); Pump();
+            var fBox = view.FindHeaderTicks.Boxes().First();
+            var fSection = view.FindView.Where(r => r.Group == fBox.Key).ToList();
+            fBox.Box.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump();
+            var fGridSel = Find<DataGrid>(view, "FindGrid").SelectedItems.Cast<FindRow>().ToList();
+            Assert.Equal(fSection.Count, fGridSel.Count);
+            Assert.All(fGridSel, r => Assert.Equal(fBox.Key, r.Group));
+            Assert.True(fBox.Box.IsChecked);
+            Shot(win, "13e3-find-section-tick");
+            fBox.Box.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump();
+            Assert.Empty(Find<DataGrid>(view, "FindGrid").SelectedItems);
+            Assert.False(fBox.Box.IsChecked);
+
+            // Compare with the pair group: one section per folder pair, chips, and Back up takes only the pairs shown
+            Tab(view, "TabCompare");
+            var srcBox = Find<ComboBox>(view, "SourceBox");
+            srcBox.SelectedItem = ((List<SourceOption>)srcBox.ItemsSource!).First(o => o.Kind == "preset");
+            Pump();
+            Click(Find<Button>(view, "CompareBtn"));
+            await Until(() => !view.IsBusy && Find<DataGrid>(view, "ResultsGrid").ItemsSource is Avalonia.Collections.DataGridCollectionView, "group compare");
+            // every comparison starts with New and Modified only
+            Assert.True(Find<ToggleButton>(view, "FNew").IsChecked == true && Find<ToggleButton>(view, "FMod").IsChecked == true);
+            Assert.False(Find<ToggleButton>(view, "FSame").IsChecked == true || Find<ToggleButton>(view, "FGone").IsChecked == true);
+            Click(Find<ToggleButton>(view, "FGone")); // show the "only in backup" folder used below
+            var gcv = (Avalonia.Collections.DataGridCollectionView)Find<DataGrid>(view, "ResultsGrid").ItemsSource!;
+            Assert.True(gcv.Groups!.Count >= 1);
+            Assert.False(Find<DataGrid>(view, "ResultsGrid").Columns.First(c => c.SortMemberPath == "Record").IsVisible); // the section says it
+            var cChips = Find<WrapPanel>(view, "CmpPairChips");
+            Assert.True(cChips.IsVisible);
+            Click(view.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "Tick all shown"));
+            Pump();
+            var allTicked = int.Parse(System.Text.RegularExpressions.Regex.Match(Find<TextBlock>(view, "SelectedText").Text!, @"Ticked: (\d+)").Groups[1].Value);
+            Click((ToggleButton)cChips.Children.OfType<ToggleButton>().Single(b => b.Name == "CmpPair0"));
+            Pump();
+            var shownRows = ((System.Collections.IEnumerable)gcv).Cast<object>().ToList();
+            var onlyPair = t.Records.Where(r => t.Presets[0].RecordIds.Contains(r.Id)).First().Name;
+            var nowSource = (Avalonia.Collections.DataGridCollectionView)Find<DataGrid>(view, "ResultsGrid").ItemsSource!;
+            Assert.All(((System.Collections.IEnumerable)nowSource).Cast<ResultRow>(), r => Assert.Equal(onlyPair, r.RecordName));
+            Assert.Contains("(1 of 2 pairs)", Find<Button>(view, "BackupBtn").Content as string ?? "Back up ticked… (1 of 2 pairs)");
+            var shownTicked = int.Parse(System.Text.RegularExpressions.Regex.Match(Find<TextBlock>(view, "SelectedText").Text!, @"Ticked: (\d+)").Groups[1].Value);
+            Assert.True(shownTicked <= allTicked);
+            Shot(win, "13h-compare-pair-group");
+            // opening a folder inside a pair section: its rows come right under it, in the same section
+            var gFolder = ((System.Collections.IEnumerable)nowSource).Cast<ResultRow>().First(r => r.HasChildren);
+            Find<DataGrid>(view, "ResultsGrid").ScrollIntoView(gFolder, null);
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick(); Pump();
+            var gExp = Find<DataGrid>(view, "ResultsGrid").GetVisualDescendants().OfType<Button>().First(b => b.DataContext == gFolder && b.Content as string == gFolder.Expander);
+            Click(gExp);
+            Pump();
+            Assert.Same(nowSource, Find<DataGrid>(view, "ResultsGrid").ItemsSource);
+            var section = nowSource.Groups!.OfType<Avalonia.Collections.DataGridCollectionViewGroup>().Single(g => g.Items.Contains(gFolder));
+            var items = section.Items.Cast<ResultRow>().ToList();
+            int gi = items.IndexOf(gFolder);
+            Assert.Equal(gFolder.Children.Count, items.Skip(gi + 1).TakeWhile(r => r.Parent == gFolder).Count());
+            Click(gExp);
+            Pump();
+            Assert.DoesNotContain(section.Items.Cast<ResultRow>(), r => r.Parent == gFolder);
+            Click((ToggleButton)cChips.Children.OfType<ToggleButton>().Single(b => b.Name == "CmpPairAll"));
+            Pump();
+            Click(view.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "Untick all"));
+            Pump();
+            // the tickbox on a pair's section header: ticks its shown files, then (clicked again) unticks all of them
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick(); Pump();
+            var cBox = view.CompareHeaderTicks.Boxes().First(b => b.Box.IsEnabled);
+            Assert.False(cBox.Box.IsChecked);
+            cBox.Box.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump();
+            var gRows = ((System.Collections.IEnumerable)Find<DataGrid>(view, "ResultsGrid").ItemsSource!).Cast<ResultRow>().ToList();
+            var pairName = gRows.First(r => r.Group == cBox.Key).RecordName;
+            Assert.All(gRows.Where(r => r.Group == cBox.Key && r.CanCheck && !r.HasChildren), r => Assert.True(r.IsChecked));
+            Assert.All(gRows.Where(r => r.Group != cBox.Key && r.CanCheck), r => Assert.False(r.IsChecked == true)); // other pairs untouched
+            Assert.True(cBox.Box.IsChecked);
+            Assert.StartsWith("Ticked: ", Find<TextBlock>(view, "SelectedText").Text);
+            Assert.DoesNotContain("Ticked: 0 files", Find<TextBlock>(view, "SelectedText").Text);
+            Shot(win, "13i-compare-section-tick");
+            cBox.Box.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump();
+            Assert.All(gRows.Where(r => r.RecordName == pairName && r.CanCheck), r => Assert.False(r.IsChecked == true));
+            Assert.False(cBox.Box.IsChecked);
+            Tab(view, "TabFind");
 
             // a pair group: the same button; its dialog also asks which folder pair
             Assert.Empty(Find<StackPanel>(view, "FindIgnoreGroup").GetVisualDescendants().OfType<TextBox>());

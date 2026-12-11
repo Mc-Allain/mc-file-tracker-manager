@@ -96,6 +96,8 @@
             <TextBlock x:Name="CompareInfo" Classes="mono muted" TextWrapping="Wrap"/>
             <Border x:Name="CompareWarn" Classes="warnbox" IsVisible="False"><TextBlock x:Name="CompareWarnText"/></Border>
           </StackPanel>
+          <!-- pair groups: show only some folder pairs -->
+          <WrapPanel DockPanel.Dock="Top" x:Name="CmpPairChips" IsVisible="False" Margin="0,0,0,2"/>
           <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8" Margin="0,0,0,8">
             <StackPanel Orientation="Horizontal" Spacing="6">
               <ToggleButton x:Name="FNew" Classes="filter" IsChecked="True" Click="FilterClick" Content="New"/>
@@ -238,6 +240,7 @@
               </Grid>
             </StackPanel>
           </Border>
+          <WrapPanel DockPanel.Dock="Top" x:Name="FindPairChips" IsVisible="False" Margin="0,0,0,2"/>
           <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" Margin="0,0,0,8">
             <StackPanel Orientation="Horizontal" Spacing="6">
               <ToggleButton x:Name="FfMissing" Classes="filter" IsChecked="True" Click="FindFilterClick" Content="Not found"/>

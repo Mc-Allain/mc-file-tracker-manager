@@ -32,10 +32,12 @@ public sealed class ResultRow : Observable
         _videoLimit = videoLimitBytes;
         _onCheckChanged = onCheckChanged;
         foreach (var c in item.Children) Children.Add(new ResultRow(c, result, this, recordName, videoLimitBytes, onCheckChanged));
-        // ticked by default: everything that needs backing up, except where the backup's copy is newer
-        _checked = item.CanBackUp && !item.BackupIsNewer;
-        if (Children.Count > 0 && item.CanBackUp) _checked = true;
+        // nothing is ticked by default: you tick what to back up (or "Tick all shown")
+        _checked = item.CanBackUp ? false : null;
     }
+
+    /// <summary>Section header for pair groups: the folder pair's name and its counts.</summary>
+    public string Group { get; set; } = "";
 
     public bool CanCheck => Item.CanBackUp;
     public bool HasChildren => Children.Count > 0;
