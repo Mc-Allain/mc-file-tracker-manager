@@ -102,14 +102,32 @@ public class DialogWindow : Window
         var footerBorder = new Border { Padding = new Thickness(18, 10, 18, 16), Child = _footer };
         DockPanel.SetDock(footerBorder, Dock.Bottom);
         dock.Children.Add(footerBorder);
-        dock.Children.Add(new ScrollViewer { MaxHeight = 640, Content = new Border { Padding = new Thickness(18, 16, 18, 4), Child = Body } });
+        _scroller = new ScrollViewer { MaxHeight = 640, Content = new Border { Padding = new Thickness(18, 16, 18, 4), Child = Body } };
+        dock.Children.Add(_scroller);
         Content = dock;
-        Opened += (_, _) => Open.Add(this);
+        Opened += (_, _) =>
+        {
+            // as tall as the screen it's on allows (minus the title bar, the buttons and a margin), not a fixed 640
+            var screen = Screens?.ScreenFromWindow(this) ?? Screens?.Primary;
+            if (screen != null)
+            {
+                var free = screen.WorkingArea.Height / screen.Scaling;
+                _scroller.MaxHeight = Math.Max(320, free - 160);
+                MaxHeight = free - 20;
+            }
+            Open.Add(this);
+        };
         Closed += (_, _) => Open.Remove(this);
     }
 
     /// <summary>Dialogs currently open (newest last). Used by the UI tests to find and answer them.</summary>
     public static List<DialogWindow> Open { get; } = new();
+
+    readonly ScrollViewer _scroller;
+
+    /// <summary>Scrolls a control that just appeared into view (after the dialog has laid it out).</summary>
+    public void ShowInView(Control c) =>
+        Avalonia.Threading.Dispatcher.UIThread.Post(() => c.BringIntoView(), Avalonia.Threading.DispatcherPriority.Background);
 
     /// <summary>A control on the left of the footer (e.g. a "do this for the rest" checkbox).</summary>
     public void SetFooterLeft(Control c) { Grid.SetColumn(c, 0); c.VerticalAlignment = VerticalAlignment.Center; _footer.Children.Add(c); }

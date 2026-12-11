@@ -74,7 +74,7 @@ public partial class TargetView
             + ". Backing up follows the comparison, so these aren't backed up either.", "muted"));
         var table = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), ClipToBounds = true, HorizontalAlignment = HorizontalAlignment.Left, Name = "CmpIgnTable" };
         table.Bind(Border.BorderBrushProperty, table.GetResourceObservable("Line"));
-        d.Body.Children.Add(new ScrollViewer { MaxHeight = 260, Content = table });
+        d.Body.Children.Add(new ScrollViewer { MaxHeight = 380, Content = table });
         Action refreshPicker = () => { };
         string cols = (many ? "140," : "") + "70,240,170,44";
 

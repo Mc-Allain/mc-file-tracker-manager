@@ -164,14 +164,26 @@ public partial class TargetView
         tickAll.Name = "IgnTickAll";
         untickAll.Name = "IgnUntickAll";
         count.VerticalAlignment = VerticalAlignment.Center;
-        d.Body.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { count, tickAll, untickAll } });
+        // the list comes after the choices (side, how it matches, where it goes), so none of them is hidden below it
+        var listSection = new StackPanel { Spacing = 6 };
+        listSection.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { count, tickAll, untickAll } });
         ListBox? listBox = null;
+        double rowH = 40; // until a row has been laid out
+        void Size()
+        {
+            // every row up to 8, then it scrolls
+            listBox!.Height = Math.Min(8, Math.Max(1, shown.Count)) * rowH + 8;
+        }
         void Show()
         {
             shown = Unfolded(all);
             listBox!.ItemsSource = shown;
-            listBox.Height = Math.Min(300, 34 * Math.Max(1, shown.Count) + 6);
+            Size();
             ShowCount();
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                if (listBox.ContainerFromIndex(0) is Control c && c.Bounds.Height > 0 && Math.Abs(c.Bounds.Height - rowH) > 0.5) { rowH = c.Bounds.Height; Size(); }
+            }, Avalonia.Threading.DispatcherPriority.Background);
         }
         listBox = PickList("IgnPickList", it => { it.Refresh(); Show(); });
         void Hook(List<IgnorePickItem> l)
@@ -184,13 +196,51 @@ public partial class TargetView
         }
         Hook(all);
         Show();
-        d.Body.Children.Add(listBox);
+        listSection.Children.Add(listBox);
         if (narrowedNote != null)
         {
             var n = Ui.Text(narrowedNote, "muted", "small");
             n.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
-            d.Body.Children.Add(n);
+            listSection.Children.Add(n);
         }
+        RadioButton? sB = null, sAB = null;
+        if (side != null)
+        {
+            var sA = new RadioButton { GroupName = "ignpickside", Name = "IgnPickA", IsChecked = side == "A", Content = Ui.Label("A only (PC side)") };
+            sB = new RadioButton { GroupName = "ignpickside", Name = "IgnPickB", IsChecked = side == "B", Content = Ui.Label("B only (target side)") };
+            sAB = new RadioButton { GroupName = "ignpickside", Name = "IgnPickBoth", IsChecked = side == "AB", Content = Ui.Label("Both (A + B)") };
+            var label = Ui.Text("Side:", "muted");
+            label.VerticalAlignment = VerticalAlignment.Center;
+            d.Body.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { label, sA, sB, sAB } });
+            if (rebuild != null)
+            {
+                // Both: where a row's folders differ between A and B, which side's folders to follow
+                var followA = new RadioButton { GroupName = "ignfollow", Name = "IgnFollowA", IsChecked = true, Content = Ui.Label("A's folders") };
+                var followB = new RadioButton { GroupName = "ignfollow", Name = "IgnFollowB", Content = Ui.Label("B's folders") };
+                var fl = Ui.Text("Where A and B have different folders, follow:", "muted");
+                fl.VerticalAlignment = VerticalAlignment.Center;
+                var followRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Name = "IgnFollowRow", IsVisible = false, Children = { fl, followA, followB } };
+                d.Body.Children.Add(followRow);
+                // each button says what it stands for: when one is clicked, the one before may not be unticked yet
+                string curSide = side, curFollow = "A";
+                void Redo()
+                {
+                    var (l, differing) = rebuild(curSide, curFollow);
+                    all = l;
+                    Hook(all);
+                    Show();
+                    bool was = followRow.IsVisible;
+                    followRow.IsVisible = differing && curSide == "AB";
+                    if (followRow.IsVisible && !was) d.ShowInView(followRow);
+                }
+                foreach (var (r, v) in new[] { (sA, "A"), (sB, "B"), (sAB, "AB") })
+                    r.IsCheckedChanged += (_, _) => { if (r.IsChecked == true && curSide != v) { curSide = v; Redo(); } };
+                foreach (var (r, v) in new[] { (followA, "A"), (followB, "B") })
+                    r.IsCheckedChanged += (_, _) => { if (r.IsChecked == true && curFollow != v) { curFollow = v; Redo(); } };
+                if (curSide == "AB") Redo();
+            }
+        }
+
 
         RadioButton? byName = null;
         if (matchChoice)
@@ -260,46 +310,15 @@ public partial class TargetView
         void ShowWhere()
         {
             whereText.Text = perm.IsChecked == true ? permText : tempText;
+            bool was = groupBox.IsVisible;
             groupBox.IsVisible = files && perm.IsChecked == true;
+            if (groupBox.IsVisible && !was) d.ShowInView(groupBox);
         }
         temp.IsCheckedChanged += (_, _) => ShowWhere();
         perm.IsCheckedChanged += (_, _) => ShowWhere();
 
-        RadioButton? sB = null, sAB = null;
-        if (side != null)
-        {
-            var sA = new RadioButton { GroupName = "ignpickside", Name = "IgnPickA", IsChecked = side == "A", Content = Ui.Label("A only (PC side)") };
-            sB = new RadioButton { GroupName = "ignpickside", Name = "IgnPickB", IsChecked = side == "B", Content = Ui.Label("B only (target side)") };
-            sAB = new RadioButton { GroupName = "ignpickside", Name = "IgnPickBoth", IsChecked = side == "AB", Content = Ui.Label("Both (A + B)") };
-            var label = Ui.Text("Side:", "muted");
-            label.VerticalAlignment = VerticalAlignment.Center;
-            d.Body.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { label, sA, sB, sAB } });
-            if (rebuild != null)
-            {
-                // Both: where a row's folders differ between A and B, which side's folders to follow
-                var followA = new RadioButton { GroupName = "ignfollow", Name = "IgnFollowA", IsChecked = true, Content = Ui.Label("A's folders") };
-                var followB = new RadioButton { GroupName = "ignfollow", Name = "IgnFollowB", Content = Ui.Label("B's folders") };
-                var fl = Ui.Text("Where A and B have different folders, follow:", "muted");
-                fl.VerticalAlignment = VerticalAlignment.Center;
-                var followRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Name = "IgnFollowRow", IsVisible = false, Children = { fl, followA, followB } };
-                d.Body.Children.Add(followRow);
-                // each button says what it stands for: when one is clicked, the one before may not be unticked yet
-                string curSide = side, curFollow = "A";
-                void Redo()
-                {
-                    var (l, differing) = rebuild(curSide, curFollow);
-                    all = l;
-                    Hook(all);
-                    Show();
-                    followRow.IsVisible = differing && curSide == "AB";
-                }
-                foreach (var (r, v) in new[] { (sA, "A"), (sB, "B"), (sAB, "AB") })
-                    r.IsCheckedChanged += (_, _) => { if (r.IsChecked == true && curSide != v) { curSide = v; Redo(); } };
-                foreach (var (r, v) in new[] { (followA, "A"), (followB, "B") })
-                    r.IsCheckedChanged += (_, _) => { if (r.IsChecked == true && curFollow != v) { curFollow = v; Redo(); } };
-                if (curSide == "AB") Redo();
-            }
-        }
+        d.Body.Children.Add(Ui.Text(files ? "Files" : "Folders", "h"));
+        d.Body.Children.Add(listSection);
 
         IgnorePick? result = null;
         d.AddButton("Cancel", "ghost", () => d.Close(), isCancel: true);

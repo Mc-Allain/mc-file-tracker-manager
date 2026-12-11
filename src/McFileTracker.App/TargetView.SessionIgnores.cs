@@ -75,7 +75,7 @@ public partial class TargetView
         panel.Children.Add(Ui.Text("+ Add from Settings", "h"));
         panel.Children.Add(Ui.Text("Rules and groups from Settings › Ignored folders and files, for this session (they keep their Within; a group brings all its rules). Greyed out: already used here, or already added.", "muted", "small"));
         var list = new StackPanel { Spacing = 2 };
-        panel.Children.Add(new ScrollViewer { MaxHeight = 180, Content = list });
+        panel.Children.Add(new ScrollViewer { MaxHeight = 260, Content = list });
         RadioButton? sideA = null, sideB = null;
         var bottom = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
         if (sides)

@@ -165,7 +165,7 @@ public partial class TargetView
         d.Body.Children.Add(Ui.Text("A name (node_modules, *.tmp) matches anywhere; a path with \\ counts from the compared folder (Path A or B in Find copies); a leading \\ means right inside it. * and ? are wildcards. Within (optional) limits a rule to inside those folders, e.g. Documents; Videos.", "muted", "small"));
         var table = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), ClipToBounds = true, HorizontalAlignment = HorizontalAlignment.Left, Name = "GroupRules" };
         table.Bind(Border.BorderBrushProperty, table.GetResourceObservable("Line"));
-        d.Body.Children.Add(new ScrollViewer { MaxHeight = 300, Content = table });
+        d.Body.Children.Add(new ScrollViewer { MaxHeight = 380, Content = table });
 
         // the rule being edited in its row (rule and Within become text boxes)
         (bool File, string Rule)? editing = null;
@@ -397,7 +397,7 @@ public partial class TargetView
         fromPanel.Children.Add(Ui.Text("+ Add from this target's list", "h"));
         fromPanel.Children.Add(Ui.Text("Copies of rules from Settings › Ignored folders and files, with their Within. The copies are separate: editing or removing one here doesn't change the list, or the other way round.", "muted", "small"));
         var picks = new StackPanel { Spacing = 2 };
-        fromPanel.Children.Add(new ScrollViewer { MaxHeight = 180, Content = picks });
+        fromPanel.Children.Add(new ScrollViewer { MaxHeight = 260, Content = picks });
         var copyBtn = Ui.Button("Add ticked", "accent", (_, _) => { });
         copyBtn.Name = "GroupAddFromList";
         copyBtn.HorizontalAlignment = HorizontalAlignment.Left;

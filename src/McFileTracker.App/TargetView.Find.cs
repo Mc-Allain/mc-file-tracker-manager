@@ -336,7 +336,7 @@ public partial class TargetView
         var table = new Border { BorderThickness = new Avalonia.Thickness(1), CornerRadius = new Avalonia.CornerRadius(8), ClipToBounds = true,
                                  HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left, Name = "FindIgnTable" };
         table.Bind(Border.BorderBrushProperty, table.GetResourceObservable("Line"));
-        d.Body.Children.Add(new ScrollViewer { MaxHeight = 300, Content = table });
+        d.Body.Children.Add(new ScrollViewer { MaxHeight = 380, Content = table });
         string cols = (many ? "150," : "") + "110,70,300,44";
 
         Control Row(int? i, string? pair, string side, string type, string rule, Action? remove)
