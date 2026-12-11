@@ -29,10 +29,16 @@ public partial class TargetView
 
     void LoadDeleteQueue()
     {
+        var recycle = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase); // once per drive, not per row
+        bool Recycles(string full)
+        {
+            var drive = Path.GetPathRoot(full) ?? "";
+            return recycle.TryGetValue(drive, out var r) ? r : recycle[drive] = _deleter.WillRecycle(full);
+        }
         var rows = _t.DeleteQueue.Select(e =>
         {
             var full = DeleteEngine.FullPath(e, _root);
-            return new DeleteRow { Entry = e, FullPath = full, Recycle = full != null && _deleter.WillRecycle(full) };
+            return new DeleteRow { Entry = e, FullPath = full, Recycle = full != null && Recycles(full) };
         }).ToList();
         DqGrid.ItemsSource = rows;
         DqEmpty.IsVisible = rows.Count == 0;
@@ -87,9 +93,10 @@ public partial class TargetView
         catch (Exception ex) { await Dialogs.Message(Win, "Couldn't add to the delete queue", ex.Message, error: true); return; }
 
         int added = 0, already = 0;
+        var queued = new HashSet<(DeleteSide, string)>(_t.DeleteQueue.Select(q => (q.Side, q.Path.ToLowerInvariant())));
         foreach (var e in made)
         {
-            if (_t.DeleteQueue.Any(q => q.Side == e.Side && PathUtil.Cmp.Equals(q.Path, e.Path))) { already++; continue; }
+            if (!queued.Add((e.Side, e.Path.ToLowerInvariant()))) { already++; continue; }
             _t.DeleteQueue.Add(e);
             added++;
         }

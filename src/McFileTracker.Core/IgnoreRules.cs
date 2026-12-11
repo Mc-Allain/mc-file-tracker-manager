@@ -33,6 +33,11 @@ public sealed class IgnoreRules
     readonly List<Regex> _pathRules = new();
     readonly List<Regex> _fileRules = new();
     readonly List<Regex> _filePathRules = new();
+    // rules without * or ? (often thousands of "this file only" rules): looked up, not matched one by one
+    readonly HashSet<string> _exactNames = new(StringComparer.OrdinalIgnoreCase);
+    readonly HashSet<string> _exactPaths = new(StringComparer.OrdinalIgnoreCase);
+    readonly HashSet<string> _exactFileNames = new(StringComparer.OrdinalIgnoreCase);
+    readonly HashSet<string> _exactFilePaths = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Rules that only count within certain folders ("Within": Documents; Videos).</summary>
     readonly List<WithinRule> _within = new();
     /// <summary>The compared folder's path, folder by folder (without the drive). A "Within" ends at the compared
@@ -69,6 +74,13 @@ public sealed class IgnoreRules
                     within.Select(w => w.Split('\\', StringSplitOptions.RemoveEmptyEntries).Select(Glob).ToArray()).ToArray()));
                 continue;
             }
+            var plain = kind == Kind.TopLevel ? r[1..] : r;
+            if (plain.IndexOfAny(new[] { '*', '?' }) < 0)
+            {
+                if (spec.File) (kind == Kind.Name ? _exactFileNames : _exactFilePaths).Add(plain);
+                else (kind == Kind.Name ? _exactNames : _exactPaths).Add(plain);
+                continue;
+            }
             if (spec.File) (kind == Kind.Name ? _fileRules : _filePathRules).Add(pattern);
             else (kind == Kind.Name ? _nameRules : _pathRules).Add(pattern);
         }
@@ -78,6 +90,7 @@ public sealed class IgnoreRules
     {
         _nameRules = other._nameRules; _pathRules = other._pathRules; _fileRules = other._fileRules;
         _filePathRules = other._filePathRules; _within = other._within;
+        _exactNames = other._exactNames; _exactPaths = other._exactPaths; _exactFileNames = other._exactFileNames; _exactFilePaths = other._exactFilePaths;
         _rootChain = rootChain; _prefix = prefix;
     }
 
@@ -179,6 +192,7 @@ public sealed class IgnoreRules
     {
         var full = _prefix.Length == 0 ? relPath : PathUtil.JoinRel(_prefix, relPath);
         var name = PathUtil.NameOf(full);
+        if (_exactNames.Contains(name) || _exactPaths.Contains(full)) return true;
         foreach (var r in _nameRules) if (r.IsMatch(name)) return true;
         foreach (var r in _pathRules) if (r.IsMatch(full)) return true;
         if (_within.Count > 0)
@@ -193,9 +207,11 @@ public sealed class IgnoreRules
     /// <param name="relPath">its path relative to the scanned folder, for path and "Within" rules</param>
     public bool IgnoreFile(string name, string? relPath = null)
     {
+        if (_exactFileNames.Contains(name)) return true;
         foreach (var r in _fileRules) if (r.IsMatch(name)) return true;
         if (relPath == null) return false;
         var full = _prefix.Length == 0 ? relPath : PathUtil.JoinRel(_prefix, relPath);
+        if (_exactFilePaths.Contains(full)) return true;
         foreach (var r in _filePathRules) if (r.IsMatch(full)) return true;
         if (_within.Count > 0)
         {

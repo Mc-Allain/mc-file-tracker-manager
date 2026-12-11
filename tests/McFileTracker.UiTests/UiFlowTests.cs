@@ -322,15 +322,24 @@ public class UiFlowTests
             cmpGrid.SelectedItem = rows.First(r => r.Item.RelPath == "new.txt");
             cmpGrid.ContextMenu!.Items.OfType<MenuItem>().First(m => m.Header as string == "Add file to ignored files…").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             var ignF = await Dialog("Add to ignored files");
-            Assert.Empty(ignF.GetVisualDescendants().OfType<ComboBox>()); // no folder levels for a file
+            Assert.DoesNotContain(ignF.GetVisualDescendants().OfType<ComboBox>(), c => c.IsEffectivelyVisible); // no folder levels for a file
             Assert.True(ignF.GetVisualDescendants().OfType<RadioButton>().First(r => r.Name == "IgnByPath").IsChecked);
             ignF.GetVisualDescendants().OfType<RadioButton>().First(r => r.Name == "IgnPermanent").IsChecked = true;
             Shot(ignF, "10c-ignore-file-dialog");
+            Pump();
+            Assert.True(ignF.GetVisualDescendants().OfType<StackPanel>().Single(x => x.Name == "IgnGroupBox").IsVisible); // files go into a group
             Click(DialogButton(ignF, "Ignore"));
-            await Until(() => t.IgnoredFiles.Contains(@"\new.txt"), "ignored new.txt");
+            await Until(() => t.IgnoreGroups.Any(g => g.Files.Contains(@"\new.txt")), "ignored new.txt in a group");
+            var fileGroup = t.IgnoreGroups.Single(g => g.Files.Contains(@"\new.txt"));
+            Assert.True(fileGroup.Compare && fileGroup.Name.StartsWith("Compare – "));
+            Assert.DoesNotContain(@"\new.txt", t.IgnoredFiles); // the individual list isn't touched
             rows = ((IEnumerable<ResultRow>)cmpGrid.ItemsSource!).ToList();
             Assert.DoesNotContain(rows, r => r.Item.RelPath == "new.txt");
             Assert.Contains(rows, r => r.Item.RelPath == @"Docs\report.txt");
+            // the steps below use \new.txt as an individual rule
+            t.IgnoreGroups.Remove(fileGroup);
+            t.IgnoredFiles.Add(@"\new.txt");
+            store.SaveTargets();
             Find<TextBox>(view, "IgnoreFileBox").Text = Path.Combine(stage, "Docs", "report.txt"); // full path → from the download path
             Click(view.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "Add" && b.Parent is Grid g && g.Children.Contains(Find<TextBox>(view, "IgnoreFileBox"))));
             Assert.Contains(@"Docs\report.txt", t.IgnoredFiles);
@@ -571,7 +580,8 @@ public class UiFlowTests
             fGrid.SelectedItem = frows.First(r => r.PathText == @"Photos\2025\new1.jpg");
             FMenu("Ignore this folder in A…").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             var ia = await Dialog("Ignore in A");
-            Assert.Equal(@"Photos\2025", ia.GetVisualDescendants().OfType<ComboBox>().Single().SelectedItem);
+            // no dropdowns: the folder list, each with a tick
+            Assert.Equal(new[] { @"Photos\2025" }, ((List<IgnorePickItem>)ia.GetVisualDescendants().OfType<ListBox>().Single(l => l.Name == "IgnPickList").ItemsSource!).Select(i => i.Path));
             Click(DialogButton(ia, "Ignore"));
             await Until(() => view.FindIgnores(null).A.SequenceEqual(new[] { "node_modules", @"Photos\2025" }), "ignore in A list");
             Assert.Equal(@"A: node_modules, Photos\2025", FindIgnSummary()); // the summary updates at once

@@ -127,9 +127,42 @@ public class SessionIgnoresUiTests
             if (shots != null) pf.CaptureRenderedFrame()?.Save(Path.Combine(shots, "62-find-right-click-permanent.png"));
             Click(DialogButton(pf, "Ignore"));
             await Until(() => DialogWindow.Open.Count == 0, "closed");
-            Assert.Contains(@"\keep.md", t.IgnoredFiles);
-            Assert.True(IgnoreSets.UseOf(t, @"\keep.md", true) is { Compare: false, Find: false }); // Settings' Custom: untouched
-            Assert.True(IgnoreSets.LinkOf(docs, false, IgnoreSets.FileKey(@"\keep.md")) is { Compare: false, Find: true, FindSide: "AB" }); // the pair's own side
+            // files saved in Settings go into a new group, linked to Docs on both sides; the individual list isn't touched
+            Assert.DoesNotContain(@"\keep.md", t.IgnoredFiles);
+            var keepGroup = t.IgnoreGroups.Single(g => g.Files.Contains(@"\keep.md"));
+            Assert.StartsWith("Find copies – ", keepGroup.Name);
+            Assert.True(keepGroup is { Compare: false, Find: false }); // Settings' Custom: untouched
+            Assert.True(IgnoreSets.LinkOf(docs, true, keepGroup.Id) is { Compare: false, Find: true, FindSide: "AB" }); // the pair's own side
+            // a big selection: a fast list with Tick all / Untick all; saved into the existing group, which says where it's used
+            await Until(() => !view.IsBusy, "searched");
+            foreach (var r in view.FindView) fGrid.SelectedItems.Add(r);
+            fGrid.ContextMenu!.Items.OfType<MenuItem>().First(m => m.Header as string == "Ignore this file in A…").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            var many = await WaitDialog("Ignore files in A");
+            var pickList = many.GetVisualDescendants().OfType<ListBox>().Single(l => l.Name == "IgnPickList");
+            var pickItems = (List<IgnorePickItem>)pickList.ItemsSource!;
+            Assert.Equal(view.FindView.Count, pickItems.Count);
+            Click(many.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "IgnUntickAll"));
+            Assert.All(pickItems, i => Assert.False(i.IsChecked));
+            Click(many.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "IgnTickAll"));
+            Assert.All(pickItems, i => Assert.True(i.IsChecked));
+            Assert.Contains("ticked", many.GetVisualDescendants().OfType<TextBlock>().Single(x => x.Name == "IgnPickCount").Text);
+            pickItems.First(i => i.Path == "d.txt").IsChecked = false;
+            many.GetVisualDescendants().OfType<RadioButton>().Single(r => r.Name == "IgnPermanent").IsChecked = true;
+            Render();
+            var existingBox = many.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "IgnExistingGroupBox");
+            existingBox.SelectedItem = keepGroup.Name;
+            Render();
+            Assert.True(many.GetVisualDescendants().OfType<RadioButton>().Single(r => r.Name == "IgnExistingGroup").IsChecked);
+            Assert.Contains("Also used by: Docs (Find copies, side A + B)", many.GetVisualDescendants().OfType<TextBlock>().Single(x => x.Name == "IgnGroupUsedBy").Text);
+            Click(DialogButton(many, "Ignore"));
+            await Until(() => DialogWindow.Open.Count == 0, "closed");
+            Assert.Equal(1, t.IgnoreGroups.Count(g => g.Name.StartsWith("Find copies – "))); // no second group
+            Assert.DoesNotContain(@"\d.txt", keepGroup.Files); // unticked
+            Assert.Equal(keepGroup.Files.Count, keepGroup.Files.Distinct(StringComparer.OrdinalIgnoreCase).Count()); // nothing twice
+            Assert.DoesNotContain(@"\keep.md", t.IgnoredFiles);
+            Assert.Equal(new[] { "d.txt" }, t.IgnoredFiles);
+            await Until(() => !view.IsBusy && view.FindView.All(r => r.PathText == "d.txt"), "only d.txt left");
+
             // Path B changed too, so it searched again by itself
             await Until(() => !view.IsBusy && !view.FindView.Any(r => r.PathText == "keep.md"), "searched again");
             Assert.Contains(view.FindView, r => r.PathText == "d.txt");
@@ -207,7 +240,7 @@ public class SessionIgnoresUiTests
             Render();
             Assert.DoesNotContain(Leaves(), r => r.Item.RelPath == "keep.md");
             Assert.Equal("Ignored folders and files… (2)", CmpIgnBtn().Content);
-            Assert.Equal(new[] { "d.txt", @"\keep.md" }, t.IgnoredFiles); // \keep.md came from Find copies; nothing new in Settings
+            Assert.Equal(new[] { "d.txt" }, t.IgnoredFiles); // nothing new in Settings
             // Photos (another source) has its own, empty list
             csb.SelectedItem = ((List<SourceOption>)csb.ItemsSource!).First(o => o.Kind == "record" && o.Id == photos.Id);
             Render();
@@ -221,7 +254,6 @@ public class SessionIgnoresUiTests
             CheckBox FindTick(string rule) => table.GetVisualDescendants().OfType<CheckBox>().Single(c => c.Tag as string == "use-find:" + rule);
             Assert.Equal("—", SideBox("node_modules").SelectedItem); // Find copies (Custom) off
             Assert.Equal("A", SideBox("d.txt").SelectedItem);
-            Assert.Equal("—", SideBox(@"\keep.md").SelectedItem); // used by Docs only, not by Custom
             SideBox("node_modules").SelectedIndex = 3; // A + B ticks it
             Assert.True(FindTick("node_modules").IsChecked);
             Assert.True(IgnoreSets.UseOf(t, "node_modules", false) is { Find: true, FindSide: "AB" });
