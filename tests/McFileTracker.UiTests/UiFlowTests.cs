@@ -342,7 +342,7 @@ public class UiFlowTests
             Find<ScrollViewer>(view, "PanelSettings").ScrollToEnd();
             Pump();
             Shot(win, "10e-ignore-table");
-            Assert.Equal(new[] { "ignore-remove:node_modules", @"ignore-remove:\new.txt", @"ignore-remove:Docs\report.txt" }, removeBtns.Select(b => b.Tag as string).Where(x => x!.StartsWith("ignore-remove:")));
+            Assert.Equal(new[] { "ignore-remove:node_modules", @"ignore-remove:\new.txt", @"ignore-remove:Docs\report.txt" }, removeBtns.Select(b => b.Tag as string).Where(x => x != null && x.StartsWith("ignore-remove:")));
             Assert.Contains(table.GetVisualDescendants().OfType<TextBlock>(), tb => tb.Text == "Thumbs.db");
             Assert.Contains(table.GetVisualDescendants().OfType<TextBlock>(), tb => tb.Text == "only this file, right inside the compared folder");
             Click(removeBtns.Single(b => b.Tag as string == @"ignore-remove:\new.txt"));

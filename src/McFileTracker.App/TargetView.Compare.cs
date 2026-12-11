@@ -34,7 +34,10 @@ public partial class TargetView
     IEnumerable<CompareResult> ShownResults => _results.Where(r => !CmpGrouped || _cmpPairs.Has(r.Session.Name));
 
     long VideoLimitBytes => (long)(_t.VideoLimitMb * 1024 * 1024);
-    IgnoreRules Rules => new(_t.IgnoredFolders, _t.IgnoredFiles);
+    /// <summary>The rules ticked for Compare (the download path, the restore tree, Search whole backup).</summary>
+    IgnoreRules Rules => IgnoreSets.ForCompare(_t);
+    /// <summary>The rules for one compared folder pair: those ticked for Compare, plus the groups linked to the pair.</summary>
+    IgnoreRules RulesFor(CompareSession s) => IgnoreSets.ForCompare(_t, _t.Records.FirstOrDefault(r => r.Id == s.RecordId));
 
     void InitCompare()
     {
@@ -128,7 +131,7 @@ public partial class TargetView
                 ? _t.Records.Where(r => r.Id == opt.Id)
                 : (_t.Presets.FirstOrDefault(p => p.Id == opt.Id)?.RecordIds ?? new()).Select(id => _t.Records.FirstOrDefault(r => r.Id == id)).Where(r => r != null).Cast<Record>();
             foreach (var r in recs)
-                sessions.Add(new CompareSession { Name = r.Name, SourceRoot = r.PcFolder, TargetRoot = _root, TargetSubPath = PathUtil.CleanRel(r.TargetSubPath) });
+                sessions.Add(new CompareSession { Name = r.Name, RecordId = r.Id, SourceRoot = r.PcFolder, TargetRoot = _root, TargetSubPath = PathUtil.CleanRel(r.TargetSubPath) });
             if (sessions.Count == 0) return (null, opt.Kind == "preset" ? "This pair group has no folder pairs." : "This folder pair no longer exists.");
         }
         foreach (var s in sessions)
@@ -157,13 +160,12 @@ public partial class TargetView
         }
 
         var ct = BeginWork("Comparing…");
-        var rules = Rules;
         var results = new List<CompareResult>();
         try
         {
             foreach (var session in sessions)
             {
-                var opts = new ScanOptions { Rules = rules, IgnoreAppFoldersAtRoot = session.TargetSubPath.Length == 0 };
+                var opts = new ScanOptions { Rules = RulesFor(session), IgnoreAppFoldersAtRoot = session.TargetSubPath.Length == 0 };
                 var r = await Task.Run(() => Comparer.Compare(session, opts, opts, ct, SetProgressText), ct);
                 results.Add(r);
             }
@@ -310,7 +312,8 @@ public partial class TargetView
         if (!CmpGrouped) return;
         var headers = _results.ToDictionary(r => r, r =>
             $"{r.Session.Name}   —   New {r.Count(ItemStatus.New) + r.Count(ItemStatus.NewFolder):N0} · Modified {r.Count(ItemStatus.Modified):N0} · "
-            + $"Unchanged {r.Count(ItemStatus.Unchanged):N0} · Only in backup {r.Count(ItemStatus.OnlyInBackup) + r.Count(ItemStatus.OnlyInBackupFolder):N0}");
+            + $"Unchanged {r.Count(ItemStatus.Unchanged):N0} · Only in backup {r.Count(ItemStatus.OnlyInBackup) + r.Count(ItemStatus.OnlyInBackupFolder):N0}"
+            + (IgnoreSets.GroupNames(_t, _t.Records.FirstOrDefault(x => x.Id == r.Session.RecordId), find: false) is { Count: > 0 } gn ? "   · ignores: " + string.Join(", ", gn) : ""));
         _groupPair.Clear();
         foreach (var (r, h) in headers) _groupPair[h] = r.Session.Name;
         foreach (var row in _rows)

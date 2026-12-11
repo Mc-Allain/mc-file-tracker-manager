@@ -23,6 +23,13 @@ public sealed class Target
     public List<string> IgnoredFolders { get; set; } = new();
     /// <summary>The user's ignored files: a name (anywhere) or a path from the compared folder (that file only).</summary>
     public List<string> IgnoredFiles { get; set; } = new();
+    /// <summary>Where each of the rules above is used (key "folder:rule" or "file:rule"). A rule without an entry is
+    /// used in Compare only.</summary>
+    public Dictionary<string, IgnoreUse> IgnoreUsage { get; set; } = new();
+    /// <summary>Named sets of ignore rules, used in Compare and/or Find copies, or linked to folder pairs.</summary>
+    public List<IgnoreGroup> IgnoreGroups { get; set; } = new();
+    /// <summary>The starter group ("Dev junk") was added once; it isn't added again after the user deletes it.</summary>
+    public bool StarterGroupsAdded { get; set; }
     /// <summary>Old versions of videos larger than this (in MB) can be deleted instead of kept, after the user confirms.</summary>
     public double VideoLimitMb { get; set; } = 200;
     public List<Record> Records { get; set; } = new();
@@ -65,6 +72,28 @@ public sealed class Record
     public string PcFolder { get; set; } = "";
     /// <summary>Folder inside the target, relative to the target root ("" = the root itself).</summary>
     public string TargetSubPath { get; set; } = "";
+    /// <summary>Ignore groups linked to this folder pair: used whenever it's compared or searched.</summary>
+    public List<string> IgnoreGroupIds { get; set; } = new();
+}
+
+/// <summary>Where an ignore rule or group is used.</summary>
+public sealed class IgnoreUse
+{
+    public bool Compare { get; set; } = true;
+    public bool Find { get; set; }
+}
+
+/// <summary>A named set of folder and file rules (same syntax as the target's own list).</summary>
+public sealed class IgnoreGroup
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Name { get; set; } = "";
+    public List<string> Folders { get; set; } = new();
+    public List<string> Files { get; set; } = new();
+    /// <summary>Used in every comparison (and backup, restore) of the target.</summary>
+    public bool Compare { get; set; } = true;
+    /// <summary>Used in every Find copies search of the target.</summary>
+    public bool Find { get; set; }
 }
 
 /// <summary>A named set of records that can be compared and backed up together.</summary>

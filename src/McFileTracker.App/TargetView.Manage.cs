@@ -24,7 +24,8 @@ public partial class TargetView
         RecordList.ItemsSource = _t.Records.Select(r => new RecordRow
         {
             Record = r,
-            Line = $"{r.PcFolder}   →   {(r.TargetSubPath.Length == 0 ? root : Path.Combine(root, r.TargetSubPath))}",
+            Line = $"{r.PcFolder}   →   {(r.TargetSubPath.Length == 0 ? root : Path.Combine(root, r.TargetSubPath))}"
+                + (IgnoreSets.LinkedGroups(_t, r) is { Count: > 0 } lg ? "   · ignores: " + string.Join(", ", lg.Select(g => g.Name)) : ""),
             Warning = !Directory.Exists(r.PcFolder) ? "The PC folder doesn't exist." : null,
         }).ToList();
         RecordsEmpty.IsVisible = _t.Records.Count == 0;
@@ -85,13 +86,15 @@ public partial class TargetView
         subRow.Children.Add(subBrowse);
         d.Body.Children.Add(subRow);
         d.Body.Children.Add(Ui.Text("The folder in the target doesn't have to exist yet: it's created when you first back up.", "muted", "small"));
+        var (linkView, chosenGroups) = GroupLinkPicker(existing);
+        d.Body.Children.Add(linkView);
 
         var err = Ui.Err("");
         err.IsVisible = false;
         d.Body.Children.Add(err);
         void Fail(string m) { ((TextBlock)err.Child!).Text = m; err.IsVisible = true; }
 
-        bool saved = false;
+        bool saved = false, linksRemoved = false, linksAdded = false;
         d.AddButton("Cancel", "ghost", () => d.Close(), isCancel: true);
         d.AddButton("Save", "accent", async () =>
         {
@@ -112,9 +115,13 @@ public partial class TargetView
                 if (!ok) return;
             }
             var r = existing ?? new Record();
+            var oldLinks = r.IgnoreGroupIds.ToList();
             r.Name = n;
             r.PcFolder = p;
             r.TargetSubPath = sp;
+            r.IgnoreGroupIds = chosenGroups();
+            linksRemoved = oldLinks.Except(r.IgnoreGroupIds).Any();
+            linksAdded = r.IgnoreGroupIds.Except(oldLinks).Any();
             if (existing == null) _t.Records.Add(r);
             Store.SaveTargets();
             saved = true;
@@ -122,7 +129,16 @@ public partial class TargetView
         }, isDefault: true);
         d.Opened += (_, _) => name.Focus();
         await d.ShowDialog(Win);
-        if (saved) { LoadRecords(); LoadPresets(); }
+        if (saved)
+        {
+            LoadRecords();
+            LoadPresets();
+            LoadIgnoreGroups();
+            // the linked groups changed: the comparison follows (fewer ignored = compare again)
+            if (linksRemoved) IgnoreChanged();
+            else if (linksAdded) ApplyAddedIgnores();
+            ShowIgnoreBoxes(FindSource);
+        }
     }
 
     async void DeleteRecordClick(object? s, RoutedEventArgs e)
@@ -323,7 +339,7 @@ public partial class TargetView
     }
 
     // Settings › Ignored folders and files: one table. Fixed column widths keep each ✕ right next to its rule.
-    const double IgnTypeW = 70, IgnRuleW = 250, IgnMatchW = 360, IgnActW = 80;
+    const double IgnTypeW = 64, IgnRuleW = 220, IgnMatchW = 290, IgnUseW = 78, IgnFindW = 92, IgnActW = 80;
 
     // the row being edited (only one at a time), what's typed in it, and why it couldn't be saved
     (bool File, string Rule)? _editingIgnore;
@@ -335,6 +351,7 @@ public partial class TargetView
     {
         var rows = new StackPanel();
         rows.Children.Add(IgnoreRow(null, "Type", "Rule", "Matches", header: true));
+        // (below the rules: the groups table)
         int i = 0;
         foreach (var rule in _t.IgnoredFolders.ToList())
             rows.Children.Add(IgnoreRow(i++, "Folder", rule, DescribeRule(rule, file: false), userFile: false));
@@ -349,6 +366,19 @@ public partial class TargetView
         foreach (var f in IgnoreRules.DefaultFiles)
             rows.Children.Add(IgnoreRow(i++, "File", f, "built in: every file " + (f.Contains('*') ? "matching that" : "with that name"), muted: true));
         IgnoreTable.Child = rows;
+        LoadIgnoreGroups();
+    }
+
+    /// <summary>A rule's Compare / Find copies tick changed: filter the comparison again (on) or clear it (off).</summary>
+    void IgnoreUseChanged(bool compareChanged, bool compareNowOn)
+    {
+        Store.SaveTargets();
+        if (compareChanged)
+        {
+            if (compareNowOn) ApplyAddedIgnores();
+            else IgnoreChanged();
+        }
+        ShowIgnoreBoxes(FindSource); // the Find copies summary line
     }
 
     /// <summary>What a rule matches, in words.</summary>
@@ -364,7 +394,7 @@ public partial class TargetView
     /// <summary>A table row: striped, highlighted under the mouse; yours end with ✕, built-in ones with 🔒.</summary>
     Control IgnoreRow(int? index, string type, string rule, string matches, bool header = false, bool muted = false, bool? userFile = null)
     {
-        var g = new Grid { ColumnDefinitions = new ColumnDefinitions($"{IgnTypeW},{IgnRuleW},{IgnMatchW},{IgnActW}"), RowDefinitions = { new RowDefinition(GridLength.Auto) { MinHeight = 32 } } };
+        var g = new Grid { ColumnDefinitions = new ColumnDefinitions($"{IgnTypeW},{IgnRuleW},{IgnMatchW},{IgnUseW},{IgnFindW},{IgnActW}"), RowDefinitions = { new RowDefinition(GridLength.Auto) { MinHeight = 32 } } };
         bool editing = userFile is bool uf && _editingIgnore is { } ed && ed.File == uf && ed.Rule == rule;
         TextBlock Cell(string text, int col, params string[] cls)
         {
@@ -387,7 +417,38 @@ public partial class TargetView
             c1.DoubleTapped += (_, _) => StartEditIgnore(f1, rule);
         }
         var c2 = Cell(matches, 2, header ? extra : extra.Append("small").ToArray());
-        if (header) foreach (var c in new[] { c0, c1, c2 }) c.FontWeight = Avalonia.Media.FontWeight.SemiBold;
+        if (header)
+        {
+            var c3 = Cell("Compare", 3, extra);
+            var c4 = Cell("Find copies", 4, extra);
+            foreach (var c in new[] { c0, c1, c2, c3, c4 }) c.FontWeight = Avalonia.Media.FontWeight.SemiBold;
+        }
+        else if (userFile is bool uf2)
+        {
+            // where this rule is used
+            var use = IgnoreSets.UseOf(_t, rule, uf2);
+            CheckBox Tick(bool on, int col, string tag, string tip, Action<bool> set)
+            {
+                var b = new CheckBox { IsChecked = on, Tag = tag, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center, MinWidth = 0, Padding = new Avalonia.Thickness(0) };
+                ToolTip.SetTip(b, tip);
+                b.Click += (_, _) => set(b.IsChecked == true);
+                Grid.SetColumn(b, col);
+                g.Children.Add(b);
+                return b;
+            }
+            Tick(use.Compare, 3, "use-compare:" + rule, "Use in Compare, backup and the Restore tree", on => { IgnoreSets.SetUse(_t, rule, uf2, compare: on); IgnoreUseChanged(true, on); });
+            Tick(use.Find, 4, "use-find:" + rule, "Use in every Find copies search of this target", on => { IgnoreSets.SetUse(_t, rule, uf2, find: on); IgnoreUseChanged(false, false); });
+        }
+        else if (muted && type.Length > 0)
+        {
+            foreach (var col in new[] { 3, 4 })
+            {
+                var b = new CheckBox { IsChecked = true, IsEnabled = false, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center, MinWidth = 0, Padding = new Avalonia.Thickness(0) };
+                ToolTip.SetTip(b, "Built in: always used");
+                Grid.SetColumn(b, col);
+                g.Children.Add(b);
+            }
+        }
 
         var row = new Border { Child = g };
         if (header)
@@ -428,7 +489,7 @@ public partial class TargetView
             var acts = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 2,
                                         HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
                                         Children = { save, cancel } };
-            Grid.SetColumn(acts, 3);
+            Grid.SetColumn(acts, 5);
             g.Children.Add(acts);
             if (_editError != null)
             {
@@ -438,7 +499,7 @@ public partial class TargetView
                 g.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
                 Grid.SetRow(err, 1);
                 Grid.SetColumn(err, 1);
-                Grid.SetColumnSpan(err, 3);
+                Grid.SetColumnSpan(err, 5);
                 g.Children.Add(err);
             }
         }
@@ -453,7 +514,7 @@ public partial class TargetView
             var acts = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 2,
                                         HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
                                         Children = { edit, rm } };
-            Grid.SetColumn(acts, 3);
+            Grid.SetColumn(acts, 5);
             g.Children.Add(acts);
         }
         else if (muted && type.Length > 0)
@@ -462,7 +523,7 @@ public partial class TargetView
             lockIcon.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center;
             lockIcon.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center;
             ToolTip.SetTip(lockIcon, "Built in: always ignored, can't be removed");
-            Grid.SetColumn(lockIcon, 3);
+            Grid.SetColumn(lockIcon, 5);
             g.Children.Add(lockIcon);
         }
         return row;
@@ -500,6 +561,7 @@ public partial class TargetView
         var list = ed.File ? _t.IgnoredFiles : _t.IgnoredFolders;
         int at = list.IndexOf(ed.Rule);
         if (at < 0) list.Add(rule); else list[at] = rule;
+        IgnoreSets.MoveUse(_t, ed.Rule, rule, ed.File);
         Store.SaveTargets();
         LoadIgnores();
         IgnoreChanged();
@@ -511,6 +573,7 @@ public partial class TargetView
         bool ok = await Dialogs.Confirm(Win, "Stop ignoring?", $"{(file ? "The file" : "The folder")} rule \"{rule}\" is removed: it will be included in comparisons again.", okText: "Remove rule");
         if (!ok) return;
         (file ? _t.IgnoredFiles : _t.IgnoredFolders).Remove(rule);
+        IgnoreSets.MoveUse(_t, rule, null, file);
         Store.SaveTargets();
         LoadIgnores();
         IgnoreChanged();

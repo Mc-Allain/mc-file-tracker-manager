@@ -211,14 +211,14 @@ public partial class TargetView
     }
 
     /// <summary>Whose ignore lists a search uses: Custom, or each folder pair, with the folders a Browse… starts in.</summary>
-    sealed record IgnorePair(string Key, string Name, string? BaseA, string? BaseB);
+    sealed record IgnorePair(string Key, string Name, string? BaseA, string? BaseB, string? RecordId = null);
 
     List<IgnorePair> IgnorePairsFor(SourceOption o)
     {
         string? InTarget(string sub) => _root == null ? null : sub.Length == 0 ? _root : Path.Combine(_root, sub);
         if (o.Kind == "custom")
             return new() { new(IgnoreKey(null), "Custom", (FindA.Text ?? "").Trim(), InTarget(PathUtil.CleanRel(FindB.Text ?? ""))) };
-        return FindRecords(o).Select(r => new IgnorePair(IgnoreKey(r.Id), r.Name, r.PcFolder, InTarget(PathUtil.CleanRel(r.TargetSubPath)))).ToList();
+        return FindRecords(o).Select(r => new IgnorePair(IgnoreKey(r.Id), r.Name, r.PcFolder, InTarget(PathUtil.CleanRel(r.TargetSubPath)), r.Id)).ToList();
     }
 
     /// <summary>A folder pair's (or Custom's) four lists, for tests and the summary.</summary>
@@ -247,14 +247,17 @@ public partial class TargetView
             return $"{a} in A, {b} in B";
         }
         var withAny = pairs.Where(p => Count(p.Key) > 0).ToList();
-        string summary;
-        if (withAny.Count == 0) summary = pairs.Count > 1 ? "Nothing ignored for this pair group's folder pairs." : "Nothing ignored.";
-        else
+        string summary = "";
+        if (withAny.Count > 0)
         {
             bool many = pairs.Count > 1;
             summary = string.Join("  ·  ", withAny.Select(p => (many ? p.Name + ": " : "") + Rules(p.Key)));
             if (summary.Length > 110) summary = string.Join("  ·  ", withAny.Select(p => (many ? p.Name + ": " : "") + Counts(p.Key)));
         }
+        // what comes from Settings (rules and groups ticked for Find copies, groups linked to the pairs)
+        var fromSettings = FindSettingsSummary(pairs);
+        summary = string.Join("  ·  ", new[] { fromSettings, summary }.Where(x => x.Length > 0));
+        if (summary.Length == 0) summary = pairs.Count > 1 ? "Nothing ignored for this pair group's folder pairs." : "Nothing ignored.";
         var row = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 10 };
         var btn = Ui.Button($"Ignored folders and files… ({n})", "ghost", async (_, _) => { await IgnoreDialog(IgnorePairsFor(FindSource)); ShowIgnoreBoxes(FindSource); });
         btn.Name = "FindIgnoreDialogBtn";
@@ -272,6 +275,23 @@ public partial class TargetView
                     .Concat(IgnoreList(p.Key, false).Select(x => "  B folder: " + x)).Concat(IgnoreList(p.Key, false, true).Select(x => "  B file:   " + x))))));
         row.Children.Add(sumText);
         FindIgnoreGroup.Children.Add(row);
+    }
+
+    /// <summary>"From Settings: Dev junk, 2 rules · Photos links: Raw files" (empty when nothing comes from Settings).</summary>
+    string FindSettingsSummary(List<IgnorePair> pairs)
+    {
+        var parts = new List<string>();
+        var ticked = _t.IgnoreGroups.Where(g => g.Find).Select(g => g.Name).ToList();
+        int own = _t.IgnoredFolders.Count(r => IgnoreSets.UseOf(_t, r, false).Find) + _t.IgnoredFiles.Count(r => IgnoreSets.UseOf(_t, r, true).Find);
+        if (ticked.Count > 0) parts.Add(string.Join(", ", ticked));
+        if (own > 0) parts.Add(Ui.N(own, "rule", "rules"));
+        foreach (var p in pairs)
+        {
+            var rec = _t.Records.FirstOrDefault(r => r.Id == p.RecordId);
+            var linked = IgnoreSets.LinkedGroups(_t, rec).Select(g => g.Name).Except(ticked).ToList();
+            if (linked.Count > 0) parts.Add((pairs.Count > 1 ? p.Name + " links " : "linked ") + string.Join(", ", linked));
+        }
+        return parts.Count == 0 ? "" : "From Settings: " + string.Join(" · ", parts);
     }
 
     List<string> IgnoreList(string key, bool a, bool files = false)
@@ -293,8 +313,14 @@ public partial class TargetView
     {
         bool many = pairs.Count > 1;
         var d = new DialogWindow("Ignored folders and files for Find copies", 760);
+        if (FindSettingsSummary(pairs) is { Length: > 0 } fromSettings)
+        {
+            var info = Ui.Text(fromSettings + "   (on both Path A and Path B; change them in Settings › Ignored folders and files)", "small");
+            info.Name = "FindIgnFromSettings";
+            d.Body.Children.Add(info);
+        }
         d.Body.Children.Add(Ui.Text((many ? "Left out of this search, per folder pair. " : "Left out of this search. ")
-            + "Kept until the app closes; the target's own ignored folders and files aren't used here (the built-in ones are). "
+            + "Kept until the app closes. Rules and groups ticked for Find copies in Settings, and groups linked to a folder pair, are used too (above). "
             + "A name (Temp, notes.txt) skips every folder or file with that name; a path with \\ (Projects\\old) is that one, counted from Path A or B, "
             + "and a leading \\ (\\notes.txt) means right inside it. * and ? are wildcards.", "muted"));
         var table = new Border { BorderThickness = new Avalonia.Thickness(1), CornerRadius = new Avalonia.CornerRadius(8), ClipToBounds = true,
@@ -498,7 +524,7 @@ public partial class TargetView
     }
 
     /// <summary>One search: a PC folder (A) against a folder in the target (B, with all its subfolders).</summary>
-    sealed record FindJob(string Name, string A, string BRel, string IgnA, string IgnB, string Key, string FileA = "", string FileB = "");
+    sealed record FindJob(string Name, string A, string BRel, string IgnA, string IgnB, string Key, string FileA = "", string FileB = "", string? RecordId = null);
 
     async void FindClick(object? s, RoutedEventArgs? e) => await RunFind();
 
@@ -522,7 +548,7 @@ public partial class TargetView
         }
         else
         {
-            foreach (var r in FindRecords(o)) { var ri = GetIgnores(IgnoreKey(r.Id)); var rf = GetFileIgnores(IgnoreKey(r.Id)); jobs.Add(new FindJob(r.Name, r.PcFolder, PathUtil.CleanRel(r.TargetSubPath), ri.A, ri.B, IgnoreKey(r.Id), rf.A, rf.B)); }
+            foreach (var r in FindRecords(o)) { var ri = GetIgnores(IgnoreKey(r.Id)); var rf = GetFileIgnores(IgnoreKey(r.Id)); jobs.Add(new FindJob(r.Name, r.PcFolder, PathUtil.CleanRel(r.TargetSubPath), ri.A, ri.B, IgnoreKey(r.Id), rf.A, rf.B, r.Id)); }
             if (jobs.Count == 0) { await Dialogs.Message(Win, "Nothing to search", o.Kind == "preset" ? "This pair group has no folder pairs." : "This folder pair no longer exists.", error: true); return; }
         }
         foreach (var j in jobs)
@@ -550,9 +576,10 @@ public partial class TargetView
             {
                 var a = PathUtil.Normalize(j.A);
                 var b = j.BRel.Length == 0 ? root : Path.Combine(root, j.BRel);
-                // only the built-in rules and this search's own lists (not the target's Ignored folders)
-                var rulesA = new IgnoreRules(ParseIgnores(j.IgnA, out _), ParseIgnores(j.FileA, out _));
-                var rulesB = new IgnoreRules(ParseIgnores(j.IgnB, out _), ParseIgnores(j.FileB, out _));
+                // the rules ticked for Find copies, the groups linked to the folder pair, and this session's own lists
+                var pair = _t.Records.FirstOrDefault(r => r.Id == j.RecordId);
+                var rulesA = IgnoreSets.ForFind(_t, pair, ParseIgnores(j.IgnA, out _), ParseIgnores(j.FileA, out _));
+                var rulesB = IgnoreSets.ForFind(_t, pair, ParseIgnores(j.IgnB, out _), ParseIgnores(j.FileB, out _));
                 var found = await Task.Run(() =>
                 {
                     SetProgressText($"Scanning {a}…");
@@ -573,7 +600,9 @@ public partial class TargetView
         _findCollapsed.Clear();
         _findRows = results.SelectMany(r =>
         {
-            var header = $"{r.Job.Name}   —   {Counts(r.Found)}" + (Directory.Exists(r.B) ? "" : "   (its folder isn't in the target yet)");
+            var groupsUsed = IgnoreSets.GroupNames(_t, _t.Records.FirstOrDefault(x => x.Id == r.Job.RecordId), find: true);
+            var header = $"{r.Job.Name}   —   {Counts(r.Found)}" + (Directory.Exists(r.B) ? "" : "   (its folder isn't in the target yet)")
+                + (groupsUsed.Count > 0 ? "   · ignores: " + string.Join(", ", groupsUsed) : "");
             return r.Found.Select(f => new FindRow { Item = f, BRoot = r.B, PairName = r.Job.Name, Group = header, IgnoreKey = r.Job.Key,
                 ARoot = PathUtil.Normalize(r.Job.A), BRel = r.Job.BRel, Changed = QueueFindTotals });
         }).ToList();

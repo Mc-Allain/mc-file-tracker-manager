@@ -122,11 +122,10 @@ public partial class TargetView
     {
         if (Tree.ItemsSource != null) LoadTree();
         if (_results.Count == 0) return;
-        var rules = Rules;
         var ticks = new Dictionary<(int, string), bool?>();
         foreach (var leaf in _rows.SelectMany(r => r.Leaves))
             ticks[(_results.IndexOf(leaf.Result), leaf.Item.RelPath.ToLowerInvariant())] = leaf.IsChecked;
-        for (int i = 0; i < _results.Count; i++) _results[i] = Comparer.Reapply(_results[i], rules);
+        for (int i = 0; i < _results.Count; i++) _results[i] = Comparer.Reapply(_results[i], RulesFor(_results[i].Session));
         _rows.Clear();
         for (int i = 0; i < _results.Count; i++)
         {

@@ -125,6 +125,9 @@ public static class TargetTransfer
             t.Presets ??= new();
             t.IgnoredFolders ??= new();
             t.IgnoredFiles ??= new();
+            t.IgnoreUsage ??= new();
+            t.IgnoreGroups ??= new();
+            foreach (var r in t.Records) r.IgnoreGroupIds ??= new();
             if (t.VideoLimitMb < 1) t.VideoLimitMb = 200;
             if (string.IsNullOrWhiteSpace(t.Label)) t.Label = "Imported target";
         }
@@ -172,6 +175,9 @@ public static class TargetTransfer
         existing.DownloadPath = t.DownloadPath;
         existing.IgnoredFolders = t.IgnoredFolders;
         existing.IgnoredFiles = t.IgnoredFiles;
+        existing.IgnoreUsage = t.IgnoreUsage;
+        existing.IgnoreGroups = t.IgnoreGroups;
+        existing.StarterGroupsAdded = existing.StarterGroupsAdded || t.StarterGroupsAdded;
         existing.VideoLimitMb = t.VideoLimitMb;
         existing.Records = t.Records;
         existing.Presets = t.Presets;

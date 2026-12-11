@@ -550,7 +550,7 @@
 
         <!-- ================= Settings ================= -->
         <ScrollViewer x:Name="PanelSettings" IsVisible="False">
-          <StackPanel x:Name="SettingsBody" Spacing="12" MaxWidth="820" HorizontalAlignment="Left">
+          <StackPanel x:Name="SettingsBody" Spacing="12" MaxWidth="900" HorizontalAlignment="Left">
             <Border Classes="card" Padding="14">
               <StackPanel Spacing="8">
                 <TextBlock Classes="h" Text="Large video limit"/>
@@ -568,7 +568,7 @@
               <StackPanel Spacing="8">
                 <TextBlock Classes="h" Text="Ignored folders and files"/>
                 <TextBlock Classes="muted" TextWrapping="Wrap"
-                           Text="Left out on both sides when comparing, backing up and restoring with this target. A name (e.g. node_modules) matches that folder anywhere; a path with \ (e.g. Projects\old) matches from the compared folder; a leading \ (e.g. \Old) means only that folder right inside the compared folder. * and ? work as wildcards. Tip: right-click a row in the Compare results › Add to ignored folders."/>
+                           Text="Left out on both sides. Tick where each rule is used: Compare (comparing, backing up, the Restore tree) and/or Find copies; new rules start with Compare only. A name (e.g. node_modules) matches that folder anywhere; a path with \ (e.g. Projects\old) matches from the compared folder; a leading \ (e.g. \Old) means only that folder right inside the compared folder. * and ? work as wildcards. Tip: right-click a row in the Compare results › Add to ignored folders."/>
                 <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
                   <TextBox x:Name="IgnoreBox" Watermark="Folder name or path, e.g. node_modules"/>
                   <Button Grid.Column="1" Classes="accent" Content="Add" Click="AddIgnoreClick"/>
@@ -587,6 +587,16 @@
                 <!-- every ignore rule: yours first, then the built-in ones (grey, locked) -->
                 <Border x:Name="IgnoreTable" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8"
                         ClipToBounds="True" HorizontalAlignment="Left" Margin="0,10,0,0"/>
+                <Grid ColumnDefinitions="*,Auto" Margin="0,14,0,0">
+                  <StackPanel Spacing="2">
+                    <TextBlock Classes="h" Text="Ignore groups"/>
+                    <TextBlock Classes="muted" TextWrapping="Wrap"
+                               Text="Named sets of folder and file rules. Tick where a group is used: Compare (comparing, backing up, the Restore tree) and Find copies, for every comparison or search of this target. Or link a group to folder pairs (Folder pairs › Edit): then it's used whenever that pair is compared or searched, in both."/>
+                  </StackPanel>
+                  <Button Grid.Column="1" x:Name="NewIgnoreGroupBtn" Classes="ghost" Content="+ New group…" Click="NewIgnoreGroupClick" VerticalAlignment="Top"/>
+                </Grid>
+                <Border x:Name="IgnoreGroupTable" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8"
+                        ClipToBounds="True" HorizontalAlignment="Left"/>
               </StackPanel>
             </Border>
           </StackPanel>

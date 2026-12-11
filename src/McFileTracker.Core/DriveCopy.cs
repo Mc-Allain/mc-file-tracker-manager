@@ -99,6 +99,9 @@ public static class DriveCopy
             t.Presets ??= new();
             t.IgnoredFolders ??= new();
             t.IgnoredFiles ??= new();
+            t.IgnoreUsage ??= new();
+            t.IgnoreGroups ??= new();
+            foreach (var r in t.Records) r.IgnoreGroupIds ??= new();
             t.DeleteQueue = new();
             if (t.VideoLimitMb < 1) t.VideoLimitMb = 200;
             List<HistoryEntry> history = new();

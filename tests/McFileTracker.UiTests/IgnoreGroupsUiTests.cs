@@ -1,0 +1,194 @@
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Headless.XUnit;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using McFileTracker.App;
+using McFileTracker.Core;
+using Xunit;
+
+namespace McFileTracker.UiTests;
+
+public class IgnoreGroupsUiTests
+{
+    static async Task Until(Func<bool> ok, string what)
+    {
+        for (int i = 0; i < 1500; i++)
+        {
+            Dispatcher.UIThread.RunJobs();
+            if (ok()) return;
+            await Task.Delay(10);
+        }
+        throw new Exception("Timed out: " + what);
+    }
+
+    static async Task<DialogWindow> WaitDialog(string titleStart)
+    {
+        DialogWindow? d = null;
+        await Until(() => (d = DialogWindow.Open.LastOrDefault(x => x.Title!.StartsWith(titleStart))) != null, "dialog " + titleStart);
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+        Dispatcher.UIThread.RunJobs();
+        return d!;
+    }
+
+    static void Click(Control c) => c.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    static Button DialogButton(DialogWindow d, string text) => d.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == text);
+    static void Render() { AvaloniaHeadlessPlatform.ForceRenderTimerTick(); Dispatcher.UIThread.RunJobs(); }
+
+    static void MakeFile(string path)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllBytes(path, new byte[] { 1, 2, 3 });
+    }
+
+    [AvaloniaFact]
+    public async Task Groups_and_rules_are_used_where_ticked_and_linked_groups_follow_their_folder_pair()
+    {
+        var root = Path.Combine(TestApp.Root, "groups-test");
+        var pc = Path.Combine(root, "pc");
+        var ssd = Path.Combine(root, "ssd");
+        var store = McFileTracker.App.App.Instance.Store;
+        try
+        {
+            MakeFile(Path.Combine(pc, @"Photos\a.jpg"));
+            MakeFile(Path.Combine(pc, @"Photos\node_modules\x.js"));
+            MakeFile(Path.Combine(pc, @"Docs\d.txt"));
+            MakeFile(Path.Combine(pc, @"Docs\node_modules\y.js"));
+            Directory.CreateDirectory(Path.Combine(ssd, "Photos"));
+            Directory.CreateDirectory(Path.Combine(ssd, "Docs"));
+            var t = TargetLocator.Create(ssd, "Groups SSD", TargetKind.Folder, store.Targets, out _)!;
+            t.DownloadPath = pc;
+            var photos = new McFileTracker.Core.Record { Name = "Photos", PcFolder = Path.Combine(pc, "Photos"), TargetSubPath = "Photos" };
+            var docs = new McFileTracker.Core.Record { Name = "Docs", PcFolder = Path.Combine(pc, "Docs"), TargetSubPath = "Docs" };
+            t.Records.Add(photos);
+            t.Records.Add(docs);
+            t.Presets.Add(new Preset { Name = "Both", RecordIds = { photos.Id, docs.Id } });
+            store.Targets.Add(t);
+            store.SaveTargets();
+            var devJunk = t.IgnoreGroups.Single(g => g.Name == "Dev junk");
+
+            var win = new MainWindow { Width = 1300, Height = 900 };
+            win.Show();
+            win.ShowTarget(t);
+            var view = (TargetView)win.FindControl<ContentControl>("Host")!.Content!;
+            Dispatcher.UIThread.RunJobs();
+            void Tab(string name) { var tb = view.FindControl<RadioButton>(name)!; tb.IsChecked = true; Click(tb); Dispatcher.UIThread.RunJobs(); }
+
+            // ---- Settings: the starter group is there, off for both
+            Tab("TabSettings");
+            Render();
+            var groupTable = view.FindControl<Border>("IgnoreGroupTable")!;
+            var gCompare = groupTable.GetVisualDescendants().OfType<CheckBox>().Single(c => c.Tag as string == "group-compare:Dev junk");
+            var gFind = groupTable.GetVisualDescendants().OfType<CheckBox>().Single(c => c.Tag as string == "group-find:Dev junk");
+            Assert.False(gCompare.IsChecked == true || gFind.IsChecked == true);
+            var shots = Environment.GetEnvironmentVariable("MCFT_SHOTS");
+            void Shot(string name) { if (shots == null) return; Directory.CreateDirectory(shots); Render(); win.CaptureRenderedFrame()?.Save(Path.Combine(shots, name + ".png")); }
+
+            // ---- link Dev junk to Photos in the folder pair dialog
+            Tab("TabPairs");
+            var recList = view.FindControl<ListBox>("RecordList")!;
+            recList.SelectedItem = ((List<RecordRow>)recList.ItemsSource!).First(r => r.Name == "Photos");
+            Click(view.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "Edit" && b.IsEffectivelyVisible));
+            var pd = await WaitDialog("Edit folder pair");
+            pd.GetVisualDescendants().OfType<CheckBox>().Single(c => c.Tag as string == "link:Dev junk").IsChecked = true;
+            Click(DialogButton(pd, "Save"));
+            Click(DialogButton(await WaitDialog("Same drive"), "Save anyway"));
+            await Until(() => DialogWindow.Open.Count == 0, "pair saved");
+            Assert.Equal(new[] { devJunk.Id }, photos.IgnoreGroupIds);
+            Assert.Contains("ignores: Dev junk", ((List<RecordRow>)recList.ItemsSource!).First(r => r.Name == "Photos").Line);
+
+            // ---- Compare the pair group: node_modules is left out for Photos only
+            Tab("TabCompare");
+            var srcBox = view.FindControl<ComboBox>("SourceBox")!;
+            srcBox.SelectedItem = ((List<SourceOption>)srcBox.ItemsSource!).First(o => o.Kind == "preset");
+            Dispatcher.UIThread.RunJobs();
+            Click(view.FindControl<Button>("CompareBtn")!);
+            await Until(() => !view.IsBusy && view.FindControl<DataGrid>("ResultsGrid")!.ItemsSource is Avalonia.Collections.DataGridCollectionView, "compare");
+            List<ResultRow> CmpLeaves() => ((System.Collections.IEnumerable)view.FindControl<DataGrid>("ResultsGrid")!.ItemsSource!).Cast<ResultRow>()
+                .SelectMany(r => r.HasChildren ? r.Children : new List<ResultRow> { r }).ToList();
+            Assert.DoesNotContain(CmpLeaves(), r => r.RecordName == "Photos" && r.Item.RelPath.StartsWith("node_modules"));
+            Assert.Contains(CmpLeaves(), r => r.RecordName == "Docs" && r.Item.RelPath.StartsWith("node_modules"));
+            Assert.Contains(CmpLeaves(), r => r.Group.StartsWith("Photos") && r.Group.Contains("ignores: Dev junk"));
+            Shot("50-compare-linked-group");
+
+            // ---- Find copies with the pair group: the same for Photos; Docs still has it
+            Tab("TabFind");
+            var fsb = view.FindControl<ComboBox>("FindSourceBox")!;
+            fsb.SelectedItem = ((List<SourceOption>)fsb.ItemsSource!).First(o => o.Kind == "preset");
+            Dispatcher.UIThread.RunJobs();
+            Click(view.FindControl<Button>("FindBtn")!);
+            await Until(() => !view.IsBusy && view.FindView.Select(r => r.PairName).Distinct().Count() == 2, "find");
+            Assert.DoesNotContain(view.FindView, r => r.PairName == "Photos" && r.PathText.StartsWith("node_modules"));
+            Assert.Contains(view.FindView, r => r.PairName == "Docs" && r.PathText.StartsWith("node_modules"));
+            Render();
+            var summary = view.FindControl<StackPanel>("FindIgnoreGroup")!.GetVisualDescendants().OfType<TextBlock>().Single(x => x.Name == "FindIgnoreSummary").Text;
+            Assert.Contains("Photos links Dev junk", summary);
+
+            // ---- tick Dev junk for Find copies in Settings: now Docs leaves it out too
+            Tab("TabSettings");
+            Render();
+            gFind = view.FindControl<Border>("IgnoreGroupTable")!.GetVisualDescendants().OfType<CheckBox>().Single(c => c.Tag as string == "group-find:Dev junk");
+            gFind.IsChecked = true;
+            Click(gFind);
+            Assert.True(devJunk.Find);
+            Assert.False(devJunk.Compare);
+            Tab("TabFind");
+            Click(view.FindControl<Button>("FindBtn")!);
+            await Until(() => !view.IsBusy && view.FindView.Count > 0 && view.FindView.All(r => !r.PathText.StartsWith("node_modules")), "find with group");
+
+            // ---- a new group (Compare only by default) with a file rule
+            Tab("TabSettings");
+            Click(view.FindControl<Button>("NewIgnoreGroupBtn")!);
+            var nd = await WaitDialog("New ignore group");
+            nd.GetVisualDescendants().OfType<TextBox>().First().Text = "Pictures";
+            Click(DialogButton(nd, "OK"));
+            var ge = await WaitDialog("Ignore group: Pictures");
+            ge.GetVisualDescendants().OfType<RadioButton>().Single(r => r.Name == "GroupKindFile").IsChecked = true;
+            ge.GetVisualDescendants().OfType<TextBox>().Single(x => x.Name == "GroupRuleBox").Text = "*.jpg";
+            Click(ge.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "GroupRuleAdd"));
+            Dispatcher.UIThread.RunJobs();
+            if (shots != null) ge.CaptureRenderedFrame()?.Save(Path.Combine(shots, "51-group-editor.png"));
+            Click(DialogButton(ge, "Close"));
+            await Until(() => DialogWindow.Open.Count == 0, "group editor closed");
+            var pics = t.IgnoreGroups.Single(g => g.Name == "Pictures");
+            Assert.Equal(new[] { "*.jpg" }, pics.Files);
+            Assert.True(pics.Compare && !pics.Find);
+            // the comparison was filtered again at once (no new scan): a.jpg is gone
+            Assert.DoesNotContain(CmpLeaves(), r => r.Item.RelPath == "a.jpg");
+
+            // ---- a single rule ticked for Find copies
+            view.FindControl<TextBox>("IgnoreFileBox")!.Text = "d.txt";
+            Click(view.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "Add" && b.Parent is Grid g && g.Children.Contains(view.FindControl<TextBox>("IgnoreFileBox")!)));
+            Render();
+            var ruleFind = view.FindControl<Border>("IgnoreTable")!.GetVisualDescendants().OfType<CheckBox>().Single(c => c.Tag as string == "use-find:d.txt");
+            Assert.False(ruleFind.IsChecked == true);
+            Assert.True(view.FindControl<Border>("IgnoreTable")!.GetVisualDescendants().OfType<CheckBox>().Single(c => c.Tag as string == "use-compare:d.txt").IsChecked);
+            ruleFind.IsChecked = true;
+            Click(ruleFind);
+            Assert.True(IgnoreSets.UseOf(t, "d.txt", true).Find);
+            Shot("52-settings-ticks");
+            Tab("TabFind");
+            Click(view.FindControl<Button>("FindBtn")!);
+            await Until(() => !view.IsBusy && view.FindView.Count > 0 && view.FindView.All(r => r.PathText != "d.txt"), "find with rule");
+
+            // ---- deleting a linked group unlinks it (after asking)
+            Tab("TabSettings");
+            Render();
+            Click(view.FindControl<Border>("IgnoreGroupTable")!.GetVisualDescendants().OfType<Button>().Single(b => b.Tag as string == "group-remove:Dev junk"));
+            var del = await WaitDialog("Delete ignore group?");
+            Assert.Contains(del.GetVisualDescendants().OfType<TextBlock>(), tb => (tb.Text ?? "").Contains("Photos"));
+            Click(DialogButton(del, "Delete group"));
+            await Until(() => DialogWindow.Open.Count == 0, "group deleted");
+            Assert.Empty(photos.IgnoreGroupIds);
+            Assert.DoesNotContain(t.IgnoreGroups, g => g.Name == "Dev junk");
+            win.Close();
+        }
+        finally
+        {
+            store.Targets.RemoveAll(x => x.LastKnownPath.StartsWith(root, StringComparison.OrdinalIgnoreCase));
+            store.SaveTargets();
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
+}

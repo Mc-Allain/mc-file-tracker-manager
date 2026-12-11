@@ -37,6 +37,7 @@ public sealed class DataStore
         Directory.CreateDirectory(Folder);
         Settings = Read<AppSettings>("settings.json") ?? new();
         Targets = Read<List<Target>>("targets.json") ?? new();
+        foreach (var t in Targets) IgnoreSets.EnsureStarter(t); // saved with the next change
     }
 
     public string LogsFolder => Path.Combine(Folder, "logs");
@@ -223,7 +224,7 @@ public static class TargetLocator
         if (kind == TargetKind.Folder && inVolume.Length == 0) { error = "That's a whole drive. Use Add drive for it, or pick a folder on it."; return null; }
         var dupe = existing.FirstOrDefault(t => t.VolumeSerial == vol.Serial && PathUtil.Cmp.Equals(t.PathInVolume, inVolume));
         if (dupe != null) { error = $"This is already added as \"{dupe.Label}\"."; return null; }
-        return new Target
+        var created = new Target
         {
             Label = string.IsNullOrWhiteSpace(label) ? (kind == TargetKind.Drive ? (vol.VolumeLabel.Length > 0 ? vol.VolumeLabel : vol.Root) : Path.GetFileName(full)) : label.Trim(),
             Kind = kind,
@@ -231,6 +232,8 @@ public static class TargetLocator
             PathInVolume = inVolume,
             LastKnownPath = full,
         };
+        IgnoreSets.EnsureStarter(created);
+        return created;
     }
 
     /// <summary>Points an existing target at a new folder (e.g. after the drive was reformatted). Keeps everything else.</summary>

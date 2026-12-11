@@ -23,6 +23,8 @@ public sealed class CompareItem
 public sealed class CompareSession
 {
     public string Name { get; init; } = "";
+    /// <summary>The folder pair compared (null for the download path).</summary>
+    public string? RecordId { get; init; }
     public string SourceRoot { get; init; } = "";
     /// <summary>The target's root folder (where _versions and _MCFileTracker live).</summary>
     public string TargetRoot { get; init; } = "";
