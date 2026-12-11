@@ -92,6 +92,8 @@
               <Button Classes="ghost" Content="Export CSV" Click="ExportClick" ToolTip.Tip="Ctrl+E"/>
             </StackPanel>
           </Grid>
+          <!-- one-off ignores for this comparison: a button and what's ignored -->
+          <StackPanel DockPanel.Dock="Top" x:Name="CmpIgnoreGroup" Margin="0,0,0,8"/>
           <StackPanel DockPanel.Dock="Top" Spacing="6" Margin="0,0,0,8">
             <TextBlock x:Name="CompareInfo" Classes="mono muted" TextWrapping="Wrap"/>
             <Border x:Name="CompareWarn" Classes="warnbox" IsVisible="False"><TextBlock x:Name="CompareWarnText"/></Border>

@@ -23,6 +23,7 @@ public static class TestApp
     {
         Directory.CreateDirectory(Path.Combine(Root, "appdata"));
         Environment.SetEnvironmentVariable("MCFT_DATA_DIR", Path.Combine(Root, "appdata"));
+        Environment.SetEnvironmentVariable("MCFT_OPEN_DIR", Path.Combine(Root, "opened")); // not shared with the core tests
         HomeView.ScanDriveRoots = false; // tests never offer (or touch) the settings saved on a real drive
         Environment.SetEnvironmentVariable("MCFT_NO_RECYCLE", "1"); // test deletes are permanent: nothing lands in the Recycle Bin
         // whatever order the tests run in, the temporary folder goes when the test run ends

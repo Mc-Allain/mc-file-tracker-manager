@@ -233,9 +233,9 @@ public partial class TargetView
     {
         FindIgnoreGroup.Children.Clear();
         var pairs = IgnorePairsFor(o);
-        int Count(string k) => IgnoreList(k, true).Count + IgnoreList(k, false).Count + IgnoreList(k, true, true).Count + IgnoreList(k, false, true).Count;
+        int Count(string k) => IgnoreList(k, true).Count + IgnoreList(k, false).Count + IgnoreList(k, true, true).Count + IgnoreList(k, false, true).Count + FindRefsFor(k).Count;
         int n = pairs.Sum(p => Count(p.Key));
-        string Side(string k, bool a) => string.Join(", ", IgnoreList(k, a).Concat(IgnoreList(k, a, true)));
+        string Side(string k, bool a) => string.Join(", ", IgnoreList(k, a).Concat(IgnoreList(k, a, true)).Concat(FindRefsFor(k).Where(r => a ? r.A : r.B).Select(RefLabel)));
         string Rules(string k)
         {
             var a = Side(k, true); var b = Side(k, false);
@@ -243,7 +243,7 @@ public partial class TargetView
         }
         string Counts(string k)
         {
-            int a = IgnoreList(k, true).Count + IgnoreList(k, true, true).Count, b = IgnoreList(k, false).Count + IgnoreList(k, false, true).Count;
+            int a = IgnoreList(k, true).Count + IgnoreList(k, true, true).Count + FindRefsFor(k).Count(r => r.A), b = IgnoreList(k, false).Count + IgnoreList(k, false, true).Count + FindRefsFor(k).Count(r => r.B);
             return $"{a} in A, {b} in B";
         }
         var withAny = pairs.Where(p => Count(p.Key) > 0).ToList();
@@ -275,6 +275,7 @@ public partial class TargetView
                     .Concat(IgnoreList(p.Key, false).Select(x => "  B folder: " + x)).Concat(IgnoreList(p.Key, false, true).Select(x => "  B file:   " + x))))));
         row.Children.Add(sumText);
         FindIgnoreGroup.Children.Add(row);
+        ShowCmpIgnoreBox(); // Compare's line shows what the folder pairs use too
     }
 
     /// <summary>What comes from Settings for Custom ("From Settings: Dev junk + 2 rules"), or what each folder pair uses
@@ -364,6 +365,7 @@ public partial class TargetView
             return border;
         }
 
+        Action refreshPicker = () => { };
         void Rebuild()
         {
             var rows = new StackPanel();
@@ -382,6 +384,17 @@ public partial class TargetView
                             Rebuild();
                         }));
                     }
+            foreach (var p in pairs)
+                foreach (var r in FindRefsFor(p.Key).ToList())
+                {
+                    var (k, rr) = (p.Key, r);
+                    rows.Children.Add(Row(i++, p.Name, r.A && r.B ? "A + B" : r.A ? "A (PC)" : "B (target)", r.Group ? "Group" : "Rule", RefLabel(r), () =>
+                    {
+                        FindRefsFor(k).Remove(rr);
+                        Rebuild();
+                        refreshPicker();
+                    }));
+                }
             if (i == 0)
             {
                 var none = Ui.Text("Nothing ignored yet. Add a folder or file below.", "muted");
@@ -451,6 +464,28 @@ public partial class TargetView
         form.Children.Add(err);
         add.Child = form;
         d.Body.Children.Add(add);
+        var (pickerView, pickerRefresh) = SettingsPicker((group, key) =>
+        {
+            var p = Pair();
+            var rec = _t.Records.FirstOrDefault(r => r.Id == p.RecordId);
+            if (FindRefsFor(p.Key).Any(r => r.Group == group && r.Key == key)) return "already added";
+            if (rec == null)
+            {
+                // Custom: greyed when it's ticked Find copies (Custom) in Settings
+                bool on = group ? _t.IgnoreGroups.FirstOrDefault(g => g.Id == key)?.Find == true
+                                : IgnoreSets.UseOf(_t, key[(key.StartsWith("file:") ? 5 : 7)..], key.StartsWith("file:")).Find;
+                return on ? "ticked Find copies (Custom) in Settings" : null;
+            }
+            return IgnoreSets.LinkOf(rec, group, key) is { Find: true } ? "this folder pair already uses it" : null;
+        }, (chosen, a, b) =>
+        {
+            var refs = FindRefsFor(Pair().Key);
+            foreach (var (group, key) in chosen) refs.Add(new SessionRef { Group = group, Key = key, A = a, B = b });
+            Rebuild();
+        }, sides: true);
+        refreshPicker = pickerRefresh;
+        pairBox.SelectionChanged += (_, _) => pickerRefresh();
+        d.Body.Children.Add(pickerView);
         d.AddButton("Close", "accent", () => d.Close(), isCancel: true);
         await d.ShowDialog(Win);
     }
@@ -572,8 +607,13 @@ public partial class TargetView
                 var b = j.BRel.Length == 0 ? root : Path.Combine(root, j.BRel);
                 // the rules ticked for Find copies, the groups linked to the folder pair, and this session's own lists
                 var pair = _t.Records.FirstOrDefault(r => r.Id == j.RecordId);
-                var rulesA = IgnoreSets.ForFind(_t, pair, ParseIgnores(j.IgnA, out _), ParseIgnores(j.FileA, out _));
-                var rulesB = IgnoreSets.ForFind(_t, pair, ParseIgnores(j.IgnB, out _), ParseIgnores(j.FileB, out _));
+                var refs = FindRefsFor(j.Key);
+                IgnoreRules SideRules(string folders, string files, bool a) => new(IgnoreSets.Collect(_t, pair, find: true)
+                    .Concat((ParseIgnores(folders, out _) ?? new()).Select(r => new IgnoreSpec(r, false)))
+                    .Concat((ParseIgnores(files, out _) ?? new()).Select(r => new IgnoreSpec(r, true)))
+                    .Concat(refs.Where(r => a ? r.A : r.B).SelectMany(RefSpecs)));
+                var rulesA = SideRules(j.IgnA, j.FileA, true);
+                var rulesB = SideRules(j.IgnB, j.FileB, false);
                 var found = await Task.Run(() =>
                 {
                     SetProgressText($"Scanning {a}…");

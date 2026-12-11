@@ -37,7 +37,8 @@ public partial class TargetView
     /// <summary>The rules ticked for Compare (the download path, the restore tree, Search whole backup).</summary>
     IgnoreRules Rules => IgnoreSets.ForCompare(_t);
     /// <summary>The rules for one compared folder pair: those ticked for Compare, plus the groups linked to the pair.</summary>
-    IgnoreRules RulesFor(CompareSession s) => IgnoreSets.ForCompare(_t, _t.Records.FirstOrDefault(r => r.Id == s.RecordId));
+    IgnoreRules RulesFor(CompareSession s) =>
+        new(IgnoreSets.Collect(_t, _t.Records.FirstOrDefault(r => r.Id == s.RecordId), find: false).Concat(CmpSessionSpecs(s.RecordId)));
 
     void InitCompare()
     {
@@ -109,6 +110,7 @@ public partial class TargetView
     void SourceChanged(object? s, SelectionChangedEventArgs e)
     {
         if (_refreshingSources) return;
+        ShowCmpIgnoreBox();
         var opt = SourceBox.SelectedItem as SourceOption;
         if (opt == null || _currentSource == null) return;
         if (opt.Kind != _currentSource.Kind || opt.Id != _currentSource.Id)

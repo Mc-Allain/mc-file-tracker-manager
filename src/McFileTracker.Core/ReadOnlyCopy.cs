@@ -4,7 +4,8 @@ namespace McFileTracker.Core;
 /// file it opened can never change the backup. Copies live in %TEMP%\MCFileTracker-open and are cleaned up later.</summary>
 public static class ReadOnlyCopy
 {
-    public static string Folder => Path.Combine(Path.GetTempPath(), "MCFileTracker-open");
+    /// <summary>Where the copies go (MCFT_OPEN_DIR overrides it, so tests running side by side don't share it).</summary>
+    public static string Folder => Environment.GetEnvironmentVariable("MCFT_OPEN_DIR") ?? Path.Combine(Path.GetTempPath(), "MCFileTracker-open");
 
     /// <summary>Copies <paramref name="source"/> to a new temporary folder (keeping its name), marks the copy
     /// read-only and returns its path. Reports progress; a cancelled copy is removed.</summary>
