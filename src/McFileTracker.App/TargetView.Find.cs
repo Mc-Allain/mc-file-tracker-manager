@@ -435,14 +435,14 @@ public partial class TargetView
         var form = new StackPanel { Spacing = 8 };
         form.Children.Add(Ui.Text("+ Add ignored folder or file", "h"));
         var pairBox = new ComboBox { ItemsSource = pairs.Select(p => p.Name).ToList(), SelectedIndex = 0, MinWidth = 220, Name = "IgnPair", IsVisible = many };
-        var sideBoth = new RadioButton { GroupName = "ignside", Content = "Both", IsChecked = true, Name = "IgnSideBoth" };
-        var sideA = new RadioButton { GroupName = "ignside", Content = "A (PC side)", Name = "IgnSideA" };
+        var sideBoth = new RadioButton { GroupName = "ignside", Content = "Both", Name = "IgnSideBoth" };
+        var sideA = new RadioButton { GroupName = "ignside", Content = "A (PC side)", IsChecked = true, Name = "IgnSideA" };
         var sideB = new RadioButton { GroupName = "ignside", Content = "B (target side)", Name = "IgnSideB" };
         var kindFolder = new RadioButton { GroupName = "ignkind", Content = "Folder", IsChecked = true, Name = "IgnKindFolder" };
         var kindFile = new RadioButton { GroupName = "ignkind", Content = "File", Name = "IgnKindFile" };
         var sep = Ui.Text("|", "muted");
         sep.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center;
-        form.Children.Add(new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 12, Children = { pairBox, sideBoth, sideA, sideB, sep, kindFolder, kindFile } });
+        form.Children.Add(new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 12, Children = { pairBox, sideA, sideB, sideBoth, sep, kindFolder, kindFile } });
         var nameBox = new TextBox { Watermark = "Name or path, e.g. Temp, Projects\\old, *.tmp or \\notes.txt", Name = "IgnName" };
         nameBox.Classes.Add("mono");
         var err = Ui.Err("");

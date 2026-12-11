@@ -833,8 +833,7 @@ public class UiFlowTests
             Assert.Contains(igd.GetVisualDescendants().OfType<TextBlock>(), tb => tb.Text == "Nothing ignored yet. Add a folder or file below.");
             igd.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "IgnPair").SelectedIndex =
                 t.Records.Where(r => t.Presets[0].RecordIds.Contains(r.Id)).ToList().FindIndex(r => r.Name == "Photos");
-            Assert.True(igd.GetVisualDescendants().OfType<RadioButton>().Single(r => r.Name == "IgnSideBoth").IsChecked); // Both by default
-            igd.GetVisualDescendants().OfType<RadioButton>().Single(r => r.Name == "IgnSideA").IsChecked = true;
+            Assert.True(igd.GetVisualDescendants().OfType<RadioButton>().Single(r => r.Name == "IgnSideA").IsChecked); // A by default
             igd.GetVisualDescendants().OfType<TextBox>().Single(x => x.Name == "IgnName").Text = "2025";
             Click(igd.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "IgnAdd"));
             Pump();

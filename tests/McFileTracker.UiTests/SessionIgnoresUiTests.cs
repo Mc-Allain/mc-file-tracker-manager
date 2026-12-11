@@ -99,7 +99,7 @@ public class SessionIgnoresUiTests
             Click(FindIgnBtn());
             fd = await WaitDialog("Ignored folders and files for Find copies");
             Pick(fd, "folder:node_modules").IsChecked = true;
-            fd.GetVisualDescendants().OfType<RadioButton>().Single(r => r.Name == "FromSideA").IsChecked = true;
+            Assert.True(fd.GetVisualDescendants().OfType<RadioButton>().Single(r => r.Name == "FromSideA").IsChecked); // A by default
             Click(fd.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "FromSettingsAdd"));
             Render();
             Assert.False(Pick(fd, "folder:node_modules").IsEnabled); // already added now

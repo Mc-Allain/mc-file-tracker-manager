@@ -80,15 +80,15 @@ public partial class TargetView
         var bottom = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
         if (sides)
         {
-            sideA = new RadioButton { GroupName = "fromside", Content = "A (PC side)", Name = "FromSideA" };
+            sideA = new RadioButton { GroupName = "fromside", Content = "A (PC side)", IsChecked = true, Name = "FromSideA" };
             sideB = new RadioButton { GroupName = "fromside", Content = "B (target side)", Name = "FromSideB" };
-            var both = new RadioButton { GroupName = "fromside", Content = "Both", IsChecked = true, Name = "FromSideBoth" };
+            var both = new RadioButton { GroupName = "fromside", Content = "Both", Name = "FromSideBoth" };
             var l = Ui.Text("Side:", "muted");
             l.VerticalAlignment = VerticalAlignment.Center;
             bottom.Children.Add(l);
-            bottom.Children.Add(both);
             bottom.Children.Add(sideA);
             bottom.Children.Add(sideB);
+            bottom.Children.Add(both);
         }
         var addBtn = Ui.Button("Add ticked", "accent", (_, _) => { });
         addBtn.Name = "FromSettingsAdd";
