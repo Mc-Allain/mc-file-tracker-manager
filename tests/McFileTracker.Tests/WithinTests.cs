@@ -125,4 +125,26 @@ public class WithinTests
         Assert.True(top.IgnoreFolder("Old"));
         Assert.False(top.IgnoreFolder(@"a\Old"));
     }
+
+    [Fact]
+    public void A_Within_of_several_levels_may_start_above_the_compared_folder_when_it_ends_at_it()
+    {
+        var r = new IgnoreRules(new[] { new IgnoreSpec("*.tmp", true, @"Medal\Screenshots\"), new IgnoreSpec("Raw", false, @"Medal\Screenshots") });
+        // comparing the Screenshots folder itself (PC side and backup side)
+        Assert.True(r.WithRoot(@"C:\Medal\Screenshots").IgnoreFile("a.tmp", @"2025\a.tmp"));
+        Assert.True(r.WithRoot(@"D:\BKUP-2026-09-28\Medal\Screenshots").IgnoreFile("a.tmp", "a.tmp"));
+        Assert.True(r.WithRoot(@"C:\Medal\Screenshots").IgnoreFolder(@"x\Raw"));
+        // comparing Medal: under its Screenshots folder only
+        Assert.True(r.WithRoot(@"C:\Medal").IgnoreFile("a.tmp", @"Screenshots\a.tmp"));
+        Assert.False(r.WithRoot(@"C:\Medal").IgnoreFile("a.tmp", @"Clips\a.tmp"));
+        // another Screenshots folder, or one further down, doesn't count
+        Assert.False(r.WithRoot(@"C:\Other\Screenshots").IgnoreFile("a.tmp", "a.tmp"));
+        Assert.False(r.WithRoot(@"C:\Medal\Screenshots\2025").IgnoreFile("a.tmp", "a.tmp")); // the Within ends above the compared folder
+        // a single level still never counts a folder above the compared folder
+        var one = new IgnoreRules(new[] { new IgnoreSpec("*.tmp", true, "Medal") });
+        Assert.False(one.WithRoot(@"C:\Medal\Screenshots").IgnoreFile("a.tmp", "a.tmp"));
+        Assert.True(one.WithRoot(@"C:\Medal").IgnoreFile("a.tmp", @"Screenshots\a.tmp"));
+        // a drive root as the compared folder
+        Assert.True(r.WithRoot(@"D:\").IgnoreFile("a.tmp", @"Medal\Screenshots\a.tmp"));
+    }
 }

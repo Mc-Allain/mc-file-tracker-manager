@@ -35,8 +35,9 @@ public sealed class IgnoreRules
     readonly List<Regex> _filePathRules = new();
     /// <summary>Rules that only count within certain folders ("Within": Documents; Videos).</summary>
     readonly List<WithinRule> _within = new();
-    /// <summary>The compared folder's own name: a "Within" folder may be the compared folder itself.</summary>
-    string _rootName = "";
+    /// <summary>The compared folder's path, folder by folder (without the drive). A "Within" ends at the compared
+    /// folder or below it; a Within of several levels may start above it (Medal\Screenshots when comparing it).</summary>
+    string[] _rootChain = Array.Empty<string>();
     /// <summary>Where the scanned folder is inside the compared folder (a restore scans a subfolder).</summary>
     string _prefix = "";
 
@@ -73,17 +74,22 @@ public sealed class IgnoreRules
         }
     }
 
-    IgnoreRules(IgnoreRules other, string rootName, string prefix)
+    IgnoreRules(IgnoreRules other, string[] rootChain, string prefix)
     {
         _nameRules = other._nameRules; _pathRules = other._pathRules; _fileRules = other._fileRules;
         _filePathRules = other._filePathRules; _within = other._within;
-        _rootName = rootName; _prefix = prefix;
+        _rootChain = rootChain; _prefix = prefix;
     }
 
     /// <summary>The same rules for a scan of <paramref name="comparedFolder"/> (its name counts for "Within"), or of
     /// the folder <paramref name="scannedRel"/> inside it.</summary>
-    public IgnoreRules WithRoot(string comparedFolder, string scannedRel = "") =>
-        new(this, Path.GetFileName(PathUtil.Normalize(comparedFolder).TrimEnd('\\')) ?? "", PathUtil.CleanRel(scannedRel));
+    public IgnoreRules WithRoot(string comparedFolder, string scannedRel = "")
+    {
+        var full = PathUtil.Normalize(comparedFolder).TrimEnd('\\');
+        var root = Path.GetPathRoot(full) ?? "";
+        var inside = full.Length > root.Length ? full[root.Length..] : "";
+        return new(this, inside.Split('\\', StringSplitOptions.RemoveEmptyEntries), PathUtil.CleanRel(scannedRel));
+    }
 
     /// <summary>"\Documents\; Videos/" → Documents, Videos (the folders a rule counts within).</summary>
     public static List<string> ParseWithin(string? within) =>
@@ -105,15 +111,17 @@ public sealed class IgnoreRules
         return null;
     }
 
-    /// <summary>A Within rule against an item: the compared folder's name, then the folders down to the item. A parent
-    /// must be the compared folder or a folder inside it (never one above it), and the item must be inside the parent.</summary>
+    /// <summary>A Within rule against an item: the compared folder's path, then the folders down to the item. A parent's
+    /// last folder must be the compared folder or a folder inside it (its upper levels may be above it), and the item
+    /// must be inside the parent.</summary>
     bool MatchesWithin(WithinRule w, string[] chain)
     {
         int n = chain.Length - 1; // the item itself
+        int compared = _rootChain.Length - 1; // where the compared folder is in the chain (-1: a drive root, or unknown)
         foreach (var parent in w.Parents)
         {
             int k = parent.Length;
-            for (int end = k - 1; end < n; end++)
+            for (int end = Math.Max(k - 1, compared); end < n; end++)
             {
                 bool ok = true;
                 for (int i = 0; i < k && ok; i++) ok = parent[i].IsMatch(chain[end - k + 1 + i]);
@@ -130,7 +138,7 @@ public sealed class IgnoreRules
         return false;
     }
 
-    string[] Chain(string fullRel) => new[] { _rootName }.Concat(fullRel.Split('\\', StringSplitOptions.RemoveEmptyEntries)).ToArray();
+    string[] Chain(string fullRel) => _rootChain.Concat(fullRel.Split('\\', StringSplitOptions.RemoveEmptyEntries)).ToArray();
 
     /// <summary>A rule as typed → as stored: / becomes \, no trailing \, and a leading \ is kept on a single name
     /// (\Old is only "Old" right inside the compared folder, not every folder called Old).</summary>

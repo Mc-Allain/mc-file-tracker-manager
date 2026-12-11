@@ -13,7 +13,7 @@ public partial class TargetView
 
     // hints shown with the Within boxes
     internal const string WithinTip = "Only inside these folders, counted from them. Examples:\n  Documents\n  Documents; Videos\n  Documents\\Projects\n  Photos*\n  *  (anywhere)";
-    internal const string WithinHint = "Within: folder names, separated by ; e.g. Documents; Videos. The compared folder or folders inside it, not above it. * = anywhere.";
+    internal const string WithinHint = "Within: folder names, separated by ; e.g. Documents; Videos. The compared folder or folders inside it, not above it (a path like Medal\\Screenshots may start above it). * = anywhere.";
     const string GroupWithinHint = "Used by every rule in this group that has no Within of its own.";
     static string RuleWithinHint(IgnoreGroup g) =>
         $"A rule's Within: empty = the group's ({(g.GroupWithin.Length > 0 ? g.GroupWithin : "anywhere")}); its own Within overrides the group's; * = anywhere.";
